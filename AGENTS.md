@@ -1,0 +1,110 @@
+# AGENTS.md
+
+Guidance for agents working in this repository. Read this before changing anything.
+
+## What this is
+
+An Android app for the **Mooshimeter**, a two-channel Bluetooth LE multimeter.
+
+The repo is **mid-rewrite**. The original 2016 Java app could not build at all — jcenter and
+maven.fabric.io are both gone, AGP 2.1.2 / Gradle 2.10 will not run on a modern JDK, and
+`res/layout/legacy/` was a nested resource directory AAPT2 rejects. It is being replaced with
+a Kotlin/Compose app targeting Android 17 (API 37), minSdk 31.
+
+Work happens on `rewrite-kotlin-compose`. `master` is the untouched 2019 upstream state.
+`origin` is the fork; `upstream` is `mooshim/Mooshimeter-AndroidApp`.
+
+The plan and milestone list live at `~/.claude/plans/nifty-cuddling-meteor.md`. Milestones M0
+(toolchain) and M1 (protocol) are done.
+
+## Layout
+
+```
+protocol/     Pure-JVM Kotlin. Wire protocol and pure model logic. NO ANDROID.
+app/          The Android app: BLE, Compose UI, preferences, simulator.
+legacy-app/   The 2016 Java app. Reference for porting ONLY.
+```
+
+Three rules about layout, in order of how much damage breaking them causes:
+
+1. **`:protocol` must never gain an Android dependency.** Its whole purpose is that the risky
+   part — the wire protocol — runs on plain JUnit in seconds, with no emulator and no
+   Robolectric. Its only dependencies are kotlin-stdlib and kotlinx-coroutines-core. If you
+   need `android.util.Log`, use the `MeterLog` seam instead.
+2. **`legacy-app/` is not in the build.** It is not in `settings.gradle.kts` and it will not
+   compile. It exists so port work can grep the original. It gets deleted at M9.
+3. **`Mooshimeter_1.0.55+(2590)_APKPure.xapk` in the repo root is load-bearing.** It is
+   gitignored (`*.xapk`) but do not delete it. The vendor shipped v1.0.55 without ever
+   publishing that source, and its dex is the only source of truth for the SD-log download
+   protocol (`LOG:POLLDIR`, `LOG:INFO:*`, `LOG:STREAM:*`, `LOG:DELETE`).
+
+## Commands
+
+```bash
+./gradlew :protocol:test          # the suite that matters; ~10s, no device
+./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease    # exercises R8 + resource shrinking
+```
+
+## Toolchain — pinned deliberately
+
+- **AGP 9.3.x. Do not bump to 10.x.** AGP 10.0.0-alpha01 raises the minimum JDK to 21; this
+  machine runs JDK 17. Verified in `AndroidPluginBaseServices.minRequiredJavaVersion`.
+- Gradle 9.5.0 is AGP 9.3's stated minimum and is what the wrapper uses.
+- compileSdk/targetSdk 37, minSdk 31. The installed platform is `android-37.0`.
+
+Two AGP 9 behaviours that will waste your time otherwise:
+
+- **Do not apply `org.jetbrains.kotlin.android`.** AGP 9 has built-in Kotlin support and
+  errors out if that plugin is also applied. `org.jetbrains.kotlin.plugin.compose` is still
+  needed and still applied.
+- **`Theme.Material.DayNight` does not exist** in the framework — that name belongs to
+  AppCompat, which this app does not depend on. Light and dark are split across
+  `values/themes.xml` and `values-night/themes.xml`.
+
+`versionCode` comes from `git rev-list --count HEAD`. Never reintroduce anything that writes
+to a tracked file during configuration; the old `version.properties` scheme did, which is why
+the configuration cache could never be used.
+
+## Protocol invariants — do not "clean these up"
+
+`protocol/` encodes a decade-old wire format. Several things look like bugs and are not.
+Each has a test that fails loudly and a comment explaining why.
+
+- **Short codes are never transmitted.** Both ends derive them by walking the tree depth-first,
+  pre-order, self before children. Change the walk order and every notification decodes to the
+  wrong node — with plausible-looking values.
+- **String writes append a trailing NUL the length prefix does not count.** Pinned as literal
+  expected bytes in `ValueCodecTest`. It is what has shipped for a decade.
+- **CRC32 is computed over the compressed blob**, not the plaintext.
+- **A tree may hold at most 128 addressable nodes**, because 0x80 is the write flag. Exceeding
+  it throws rather than truncating.
+- **VAL_U32 stays signed.** `ADMIN:CRC32` is read as U32 and written straight back as a decimal
+  string; it only round-trips if both ends agree it is signed.
+- A partially-arrived value must be **left in the buffer**, not discarded — that is how
+  multi-packet strings and blobs reassemble.
+
+Deviations from the Java are allowed, but each one must be named in a comment, justified, and
+covered by a test. Three exist so far: unsigned U8/U16 decode, little-endian sample buffers at
+every width, and a byte queue replacing per-byte `ArrayList.remove(0)`.
+
+## Out of scope — do not implement
+
+- **OAD firmware updater.** Also a licensing problem: `legacy-app/.../OADActivity.java` is
+  Texas Instruments' SensorTag code under terms forbidding reverse engineering and restricting
+  use to TI devices, which is incompatible with this project's intended GPLv3.
+- **Legacy meter support** (firmware older than build `1454355414`, Feb 2016). Such meters are
+  shown in the scan list but marked unsupported.
+- **The `SAMPLE_INTENT` broadcast.** Already half-broken; implicit broadcasts stopped reaching
+  manifest receivers in Android 8.
+
+## Conventions
+
+- Commit as you go, one coherent change per commit, brief messages. Local git identity is
+  already configured for this repo. Pushing is ask-first.
+- Tests are the deliverable for anything in `:protocol`. Prefer a table-driven test over a
+  comment asserting the same thing.
+- Reference the original when porting: `legacy-app/src/main/java/...` with a line number, so
+  the next reader can check the port.
+- From M2 onward, verification needs the physical meter. Say plainly what is written but
+  unverified rather than implying it works.
