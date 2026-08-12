@@ -3,8 +3,10 @@ package com.mooshim.meter.device
 import com.mooshim.meter.protocol.InMemoryTreeCache
 import com.mooshim.meter.protocol.MeterLink
 import com.mooshim.meter.protocol.TreeAttachResult
+import com.mooshim.meter.protocol.asFloat
 import com.mooshim.meter.sim.FakeMeterTransport
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -200,7 +202,7 @@ class MooshimeterTest {
         }
 
     @Test
-    fun `continuity fires only for a diode reading under 100 mV`() =
+    fun `continuity tracks the diode reading across the 100 mV threshold`() =
         runTest(UnconfinedTestDispatcher()) {
             val (meter, _) = connected()
             meter.setStreaming(true)
@@ -213,8 +215,18 @@ class MooshimeterTest {
             meter.setInput(Channel.CH1, diodeIndex)
             meter.setStreaming(true)
 
-            // The simulated diode sits at ~0.61 V, comfortably above the threshold.
-            assertEquals(false, meter.shouldSoundContinuity())
+            // A full short/open cycle of the simulated probes, sampled every 100 ms.
+            val observed = mutableListOf<Pair<Float, Boolean>>()
+            meter.link.valuesOf("CH1:VALUE").take(90).collect { value ->
+                observed += value.asFloat!! to meter.shouldSoundContinuity()
+            }
+
+            assertTrue("the probes should short at some point", observed.any { it.second })
+            assertTrue("and open again", observed.any { !it.second })
+            // The buzzer must follow the threshold exactly rather than lagging behind it.
+            observed.forEach { (value, sounding) ->
+                assertEquals("at $value V", value < Mooshimeter.CONTINUITY_THRESHOLD_VOLTS, sounding)
+            }
         }
 
     @Test

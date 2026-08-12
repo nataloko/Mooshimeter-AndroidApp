@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Mooshimeter</string>
+
+    <string name="notification_channel_connection">Meter connection</string>
+
+    <plurals name="meters_connected">
+        <item quantity="one">%d meter connected</item>
+        <item quantity="other">%d meters connected</item>
+    </plurals>
 </resources>

@@ -51,7 +51,13 @@ fun ScanScreen(
     // BLUETOOTH_SCAN is declared with neverForLocation.
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { granted -> viewModel.onPermissionResult(granted.all { it.value }) }
+    ) { granted ->
+        // Only the Bluetooth grants decide whether scanning is possible.
+        viewModel.onPermissionResult(
+            granted.filterKeys { it != Manifest.permission.POST_NOTIFICATIONS }
+                .all { it.value },
+        )
+    }
 
     Scaffold(
         modifier = modifier,
@@ -82,6 +88,9 @@ fun ScanScreen(
                                 arrayOf(
                                     Manifest.permission.BLUETOOTH_SCAN,
                                     Manifest.permission.BLUETOOTH_CONNECT,
+                                    // Not required to connect — without it the foreground
+                                    // service still runs, its notification just stays hidden.
+                                    Manifest.permission.POST_NOTIFICATIONS,
                                 ),
                             )
                         } else {

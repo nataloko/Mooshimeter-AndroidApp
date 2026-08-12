@@ -14,7 +14,7 @@ import com.mooshim.mooshimeter.device.MeterRepository
  */
 class MooshimeterApplication : Application() {
 
-    val repository: MeterRepository by lazy { MeterRepository() }
+    val repository: MeterRepository by lazy { MeterRepository(this) }
 
     override fun onCreate() {
         super.onCreate()

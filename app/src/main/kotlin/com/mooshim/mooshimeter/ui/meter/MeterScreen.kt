@@ -114,6 +114,8 @@ private fun ChannelBlock(
     val selectedInput = state.selectedInput[channel] ?: 0
     val selectedRange = state.selectedRange[channel] ?: 0
     val offset = state.offsets[channel] ?: 0f
+    val speechOn by viewModel.speechOn.collectAsStateWithLifecycle()
+    val speaking = speechOn[channel] == true
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -167,6 +169,19 @@ private fun ChannelBlock(
                 },
             ) {
                 Text(if (offset != 0f) "ZEROED" else "ZERO", maxLines = 1)
+            }
+            // Speech is mutually exclusive across channels, so turning this on turns the other
+            // off — two readings spoken at once are unintelligible.
+            Button(
+                onClick = { viewModel.toggleSpeech(channel) },
+                modifier = Modifier.weight(1f),
+                colors = if (speaking) {
+                    ButtonDefaults.buttonColors()
+                } else {
+                    ButtonDefaults.filledTonalButtonColors()
+                },
+            ) {
+                Text(if (speaking) "SOUND: ON" else "SOUND: OFF", maxLines = 1)
             }
         }
     }

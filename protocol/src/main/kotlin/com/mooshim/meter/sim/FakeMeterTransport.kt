@@ -212,11 +212,24 @@ class FakeMeterTransport(
             "VOLTAGE" -> 1.48f + 0.05f * phase + 0.004f * noise
             "TEMP" -> 295.5f + 0.4f * phase + 0.05f * noise
             "AUX_V" -> 0.42f + 0.03f * phase + 0.003f * noise
-            "RESISTANCE" -> 986f + 4f * phase + 1.5f * noise
-            "DIODE" -> 0.61f + 0.004f * phase + 0.001f * noise
+            "RESISTANCE" -> if (probesShorted) 0.4f + 0.05f * noise else 986f + 4f * phase + 1.5f * noise
+            // Below the 100 mV continuity threshold while shorted, a silicon junction drop
+            // otherwise. See [probesShorted].
+            "DIODE" -> if (probesShorted) 0.002f + 0.0005f * noise else 0.61f + 0.004f * phase + 0.001f * noise
             else -> 0f
         }
     }
+
+    /**
+     * Whether the simulated probes are touching, cycling on a fixed schedule.
+     *
+     * The continuity buzzer is the one feature that cannot be exercised by a signal that merely
+     * drifts: it needs the reading to cross 100 mV in both directions, so that the tone's
+     * lead-in, its refill loop and its lead-out all run. Shorting real probes is the hardware
+     * test; this is how the same path is reachable without them.
+     */
+    val probesShorted: Boolean
+        get() = (elapsedSeconds % CONTINUITY_CYCLE_SECONDS) < CONTINUITY_SHORT_SECONDS
 
     // ---- Setup ----
 
@@ -280,6 +293,10 @@ class FakeMeterTransport(
 
         const val SAMPLE_PERIOD_MILLIS = 100L
         const val WAVE_PERIOD_SECONDS = 12.0
+
+        /** Probes shorted for the first 3 s of every 8 s. */
+        const val CONTINUITY_CYCLE_SECONDS = 8.0
+        const val CONTINUITY_SHORT_SECONDS = 3.0
         const val POWER_FACTOR = 0.92f
 
         const val BATTERY_START = 2.95

@@ -1,7 +1,9 @@
 package com.mooshim.mooshimeter.device
 
+import android.content.Context
 import com.mooshim.meter.device.Mooshimeter
 import com.mooshim.meter.device.MeterPreferences
+import com.mooshim.mooshimeter.service.MeterConnectionService
 import com.mooshim.meter.protocol.InMemoryTreeCache
 import com.mooshim.meter.protocol.MeterLink
 import com.mooshim.meter.protocol.TreeAttachResult
@@ -38,13 +40,15 @@ data class DiscoveredMeter(
     }
 }
 
-/** A live connection to one meter. */
+/** A live connection to one meter, with the audio it drives. */
 class MeterSession(
     val address: String,
     val meter: Mooshimeter,
+    val audio: MeterAudio,
     private val scope: CoroutineScope,
 ) {
     fun close() {
+        audio.release()
         meter.link.stop()
         scope.cancel()
     }
@@ -61,6 +65,7 @@ class MeterSession(
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeterRepository(
+    private val context: Context,
     private val treeCache: TreeCache = InMemoryTreeCache(),
     private val preferences: () -> MeterPreferences = { MeterPreferences() },
 ) {
@@ -104,8 +109,12 @@ class MeterRepository(
             }
 
             is TreeAttachResult.Success -> {
-                val session = MeterSession(discovered.address, meter, scope)
+                val audio = MeterAudio(context, meter, scope)
+                val session = MeterSession(discovered.address, meter, audio, scope)
                 _sessions.value = _sessions.value + (discovered.address to session)
+                // The service keeps the link's heartbeat and the spoken readout alive once
+                // the screen goes off; it stops itself when the last session closes.
+                MeterConnectionService.start(context)
                 ConnectResult.Success(session)
             }
         }

@@ -23,6 +23,18 @@
         android:name="android.hardware.bluetooth_le"
         android:required="true" />
 
+    <!--
+      Package visibility. Since targetSdk 30 an app cannot see, or bind to, a service in another
+      package it has not declared an interest in. Without this the TextToSpeech constructor
+      finds no engine and silently never becomes ready — the only symptom is
+      "AppsFilter: ... -> <tts engine> BLOCKED" in logcat and a spoken readout that says nothing.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:name=".MooshimeterApplication"
         android:allowBackup="false"
@@ -41,6 +53,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Not exported: started only by this app, when a meter is connected. -->
+        <service
+            android:name=".service.MeterConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
     </application>
 

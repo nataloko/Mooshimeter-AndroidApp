@@ -28,6 +28,10 @@ class MeterViewModel(
     val state: StateFlow<MeterState> =
         session?.meter?.state ?: MutableStateFlow(MeterState()).asStateFlow()
 
+    /** Which channel is being read aloud, if any. Owned by the session, so it survives the screen. */
+    val speechOn: StateFlow<Map<Channel, Boolean>> =
+        session?.audio?.speechOn ?: MutableStateFlow(emptyMap<Channel, Boolean>()).asStateFlow()
+
     init {
         // Start streaming as soon as the screen appears; the old app did the same on resume.
         session?.let { s -> viewModelScope.launch { s.meter.setStreaming(true) } }
@@ -42,6 +46,10 @@ class MeterViewModel(
 
     fun setMathMode(mode: MathMode) {
         session?.meter?.setMathMode(mode)
+    }
+
+    fun toggleSpeech(channel: Channel) {
+        session?.audio?.toggleSpeech(channel)
     }
 
     fun loggingStatusMessage(status: Int): String =

@@ -177,9 +177,18 @@ class SimulatedMeterTest {
             assertEquals("RESISTANCE", link.tree.chosenName("CH1:MAPPING"))
 
             link.write("SAMPLING:TRIGGER", NodeValue.IntVal(2), awaitEcho = false)
-            val reading = link.valuesOf("CH1:VALUE").first().asFloat!!
-            assertTrue("expected roughly 1k ohms, got $reading", reading in 900f..1100f)
 
+            // The simulated probes short periodically so the continuity buzzer is reachable
+            // without hardware, so resistance spans a dead short to about 1k across a cycle.
+            val readings = link.valuesOf("CH1:VALUE").take(90).toList().map { it.asFloat!! }
+            assertTrue(
+                "expected an open-circuit reading near 1k, got ${readings.max()}",
+                readings.max() in 900f..1100f,
+            )
+            assertTrue(
+                "expected a shorted reading near zero, got ${readings.min()}",
+                readings.min() < 5f,
+            )
         }
 
     @Test
