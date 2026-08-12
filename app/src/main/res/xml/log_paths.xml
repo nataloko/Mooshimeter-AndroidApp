@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only the logs directory is shared, not the whole external-files root: a FileProvider grants
+  read access to anything reachable under a declared path, so the narrowest one that works is
+  the right one.
+-->
+<paths>
+    <external-files-path
+        name="logs"
+        path="logs/" />
+</paths>

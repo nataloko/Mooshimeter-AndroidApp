@@ -20,6 +20,8 @@ import com.mooshim.mooshimeter.ui.console.ConsoleScreen
 import com.mooshim.mooshimeter.ui.console.ConsoleViewModel
 import com.mooshim.mooshimeter.ui.graph.GraphScreen
 import com.mooshim.mooshimeter.ui.graph.GraphViewModel
+import com.mooshim.mooshimeter.ui.logs.LogsScreen
+import com.mooshim.mooshimeter.ui.logs.LogsViewModel
 import com.mooshim.mooshimeter.ui.meter.MeterScreen
 import com.mooshim.mooshimeter.ui.meter.MeterViewModel
 import com.mooshim.mooshimeter.ui.scan.ScanScreen
@@ -49,11 +51,13 @@ private object Routes {
     const val METER = "meter/{address}"
     const val GRAPH = "graph/{address}"
     const val CONSOLE = "console/{address}"
+    const val LOGS = "logs/{address}"
     const val SETTINGS = "settings"
 
     fun meter(address: String) = "meter/$address"
     fun graph(address: String) = "graph/$address"
     fun console(address: String) = "console/$address"
+    fun logs(address: String) = "logs/$address"
 }
 
 @Composable
@@ -99,6 +103,22 @@ private fun MooshimeterNavHost(repository: MeterRepository) {
                 onBack = { navController.popBackStack() },
                 onOpenGraph = { navController.navigate(Routes.graph(address)) },
                 onOpenConsole = { navController.navigate(Routes.console(address)) },
+                onOpenLogs = { navController.navigate(Routes.logs(address)) },
+            )
+        }
+
+        composable(
+            Routes.LOGS,
+            arguments = listOf(navArgument("address") { type = NavType.StringType }),
+        ) { entry ->
+            val address = entry.arguments?.getString("address").orEmpty()
+            val viewModel: LogsViewModel = viewModel(
+                key = "logs-$address",
+                factory = factoryFor { LogsViewModel(address, repository) },
+            )
+            LogsScreen(
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
             )
         }
 

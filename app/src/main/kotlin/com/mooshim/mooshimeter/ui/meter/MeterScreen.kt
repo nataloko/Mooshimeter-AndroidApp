@@ -57,6 +57,7 @@ fun MeterScreen(
     onBack: () -> Unit,
     onOpenGraph: () -> Unit,
     onOpenConsole: () -> Unit,
+    onOpenLogs: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -104,7 +105,7 @@ fun MeterScreen(
             HorizontalDivider()
             MathRow(state, viewModel)
             SamplingRow(state, viewModel)
-            LoggingRow(state, viewModel, onOpenGraph)
+            LoggingRow(state, viewModel, onOpenGraph, onOpenLogs)
         }
     }
 }
@@ -264,7 +265,12 @@ private const val AUTO = "AUTO"
 private fun prefix(auto: Boolean) = if (auto) "AUTO " else ""
 
 @Composable
-private fun LoggingRow(state: MeterState, viewModel: MeterViewModel, onOpenGraph: () -> Unit) {
+private fun LoggingRow(
+    state: MeterState,
+    viewModel: MeterViewModel,
+    onOpenGraph: () -> Unit,
+    onOpenLogs: () -> Unit,
+) {
     // The meter reports why logging is unavailable; surface that instead of a dead button.
     val loggable = state.loggingStatus == 0
     Row(
@@ -286,6 +292,9 @@ private fun LoggingRow(state: MeterState, viewModel: MeterViewModel, onOpenGraph
                 },
                 maxLines = 1,
             )
+        }
+        Button(onClick = onOpenLogs, modifier = Modifier.weight(1f)) {
+            Text("FILES", maxLines = 1)
         }
         Button(onClick = onOpenGraph, modifier = Modifier.weight(1f)) {
             Text("GRAPH", maxLines = 1)

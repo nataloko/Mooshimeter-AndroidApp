@@ -60,6 +60,21 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!--
+          Hands a downloaded log to another app as a content:// URI. A file:// URI has thrown
+          FileUriExposedException since Android 7, and this needs no storage permission on
+          either side.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.logs"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/log_paths" />
+        </provider>
+
     </application>
 
 </manifest>

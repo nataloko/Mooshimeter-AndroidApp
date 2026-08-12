@@ -3,6 +3,7 @@ package com.mooshim.mooshimeter.device
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import com.mooshim.meter.device.MeterLogs
 import com.mooshim.meter.device.Mooshimeter
 import com.mooshim.mooshimeter.ble.GattConnection
 import com.mooshim.mooshimeter.ble.GattTransport
@@ -59,6 +60,8 @@ class MeterSession(
     val address: String,
     val meter: Mooshimeter,
     val audio: MeterAudio,
+    val logs: MeterLogs,
+    val storage: LogStorage,
     val simulated: Boolean,
     private val scope: CoroutineScope,
     /** Releases whatever carries the link. A no-op for the simulator; closes GATT for a meter. */
@@ -66,6 +69,7 @@ class MeterSession(
 ) {
     fun close() {
         audio.release()
+        logs.stop()
         meter.link.stop()
         onClose()
         scope.cancel()
@@ -152,10 +156,13 @@ class MeterRepository(
                 scope.launch {
                     globalPreferences.state.collect { audio.vibrateInsteadOfBeep = it.vibrationAlert }
                 }
+                val logs = MeterLogs(link, scope).apply { start() }
                 val session = MeterSession(
                     address = discovered.address,
                     meter = meter,
                     audio = audio,
+                    logs = logs,
+                    storage = LogStorage(context, discovered.address),
                     simulated = discovered.simulated,
                     scope = scope,
                     onClose = { connection?.close() },
