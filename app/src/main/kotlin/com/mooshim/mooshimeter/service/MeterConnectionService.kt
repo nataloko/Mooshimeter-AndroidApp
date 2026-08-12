@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.ServiceCompat
 import com.mooshim.mooshimeter.MooshimeterApplication
 import com.mooshim.mooshimeter.R
@@ -45,7 +46,10 @@ class MeterConnectionService : Service() {
 
         val repository = (application as MooshimeterApplication).repository
         scope.launch {
-            repository.sessions.collect { sessions ->
+            repository.sessions.collect { all ->
+                // Simulated sessions do not count: there is no radio link to keep alive, and
+                // the connectedDevice service type would be a lie.
+                val sessions = all.filterValues { !it.simulated }
                 if (sessions.isEmpty()) {
                     // Nothing left to keep alive. Stopping ourselves is better than lingering
                     // with a notification the user cannot act on.
@@ -59,12 +63,21 @@ class MeterConnectionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val connected = (application as MooshimeterApplication).repository.sessions.value.size
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            buildNotification(connected),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-        )
+        try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification(connected),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+            )
+        } catch (e: SecurityException) {
+            // The connectedDevice type additionally requires a *granted* Bluetooth permission at
+            // this moment, not merely a declared one. If it has been revoked, losing the
+            // heartbeat is survivable; being killed by the platform is not.
+            Log.e(TAG, "Cannot run as a foreground service, stopping", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         return START_STICKY
     }
 
@@ -108,6 +121,7 @@ class MeterConnectionService : Service() {
         getSystemService(NotificationManager::class.java)
 
     companion object {
+        private const val TAG = "MeterConnectionService"
         private const val CHANNEL_ID = "meter_connection"
         private const val NOTIFICATION_ID = 1
 

@@ -47,6 +47,7 @@ class MeterSession(
     val address: String,
     val meter: Mooshimeter,
     val audio: MeterAudio,
+    val simulated: Boolean,
     private val scope: CoroutineScope,
 ) {
     fun close() {
@@ -120,11 +121,13 @@ class MeterRepository(
                 scope.launch {
                     globalPreferences.state.collect { audio.vibrateInsteadOfBeep = it.vibrationAlert }
                 }
-                val session = MeterSession(discovered.address, meter, audio, scope)
+                val session =
+                    MeterSession(discovered.address, meter, audio, discovered.simulated, scope)
                 _sessions.value = _sessions.value + (discovered.address to session)
-                // The service keeps the link's heartbeat and the spoken readout alive once
-                // the screen goes off; it stops itself when the last session closes.
-                MeterConnectionService.start(context)
+                // Only for a real meter. The connectedDevice service type requires a granted
+                // Bluetooth permission, and the simulator legitimately has none — starting it
+                // there is a SecurityException that kills the app.
+                if (!discovered.simulated) MeterConnectionService.start(context)
                 ConnectResult.Success(session)
             }
         }
