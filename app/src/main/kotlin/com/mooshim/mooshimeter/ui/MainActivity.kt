@@ -16,6 +16,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mooshim.mooshimeter.MooshimeterApplication
 import com.mooshim.mooshimeter.device.MeterRepository
+import com.mooshim.mooshimeter.ui.console.ConsoleScreen
+import com.mooshim.mooshimeter.ui.console.ConsoleViewModel
 import com.mooshim.mooshimeter.ui.graph.GraphScreen
 import com.mooshim.mooshimeter.ui.graph.GraphViewModel
 import com.mooshim.mooshimeter.ui.meter.MeterScreen
@@ -46,10 +48,12 @@ private object Routes {
     const val SCAN = "scan"
     const val METER = "meter/{address}"
     const val GRAPH = "graph/{address}"
+    const val CONSOLE = "console/{address}"
     const val SETTINGS = "settings"
 
     fun meter(address: String) = "meter/$address"
     fun graph(address: String) = "graph/$address"
+    fun console(address: String) = "console/$address"
 }
 
 @Composable
@@ -94,6 +98,22 @@ private fun MooshimeterNavHost(repository: MeterRepository) {
                 viewModel = viewModel,
                 onBack = { navController.popBackStack() },
                 onOpenGraph = { navController.navigate(Routes.graph(address)) },
+                onOpenConsole = { navController.navigate(Routes.console(address)) },
+            )
+        }
+
+        composable(
+            Routes.CONSOLE,
+            arguments = listOf(navArgument("address") { type = NavType.StringType }),
+        ) { entry ->
+            val address = entry.arguments?.getString("address").orEmpty()
+            val viewModel: ConsoleViewModel = viewModel(
+                key = "console-$address",
+                factory = factoryFor { ConsoleViewModel(address, repository) },
+            )
+            ConsoleScreen(
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
             )
         }
 

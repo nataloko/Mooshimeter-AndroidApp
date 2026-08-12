@@ -1,0 +1,192 @@
+package com.mooshim.mooshimeter.ui.console
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mooshim.meter.protocol.ConfigTree
+import com.mooshim.meter.protocol.NodeType
+import com.mooshim.meter.protocol.NodeValue
+import com.mooshim.mooshimeter.device.MeterRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/** One addressable node, as the console shows it. */
+data class NodeRow(
+    val code: Int,
+    val path: String,
+    val type: NodeType,
+    val value: String,
+)
+
+/** A question about this firmware that the console can answer on the spot. */
+data class Probe(
+    val question: String,
+    val detail: String,
+    val answer: Boolean?,
+)
+
+data class ConsoleEntry(val command: String, val reply: String)
+
+data class ConsoleUiState(
+    val connected: Boolean = false,
+    val summary: String = "",
+    val nodes: List<NodeRow> = emptyList(),
+    val filter: String = "",
+    val probes: List<Probe> = emptyList(),
+    val history: List<ConsoleEntry> = emptyList(),
+    val busy: Boolean = false,
+)
+
+/**
+ * The debug protocol console.
+ *
+ * This screen exists because two questions about the rewrite can only be answered by a real
+ * meter, and both are one glance away here rather than a debug build away:
+ *
+ *  - does the `LOG:` download subtree exist on this firmware? Everything in the SD-log plan is
+ *    reverse-engineered from the shipping v1.0.55 APK, and if those nodes are absent then log
+ *    *download* is undeliverable and the feature degrades to recording only.
+ *  - how many addressable nodes does the tree actually have? The short-code space is 128,
+ *    because 0x80 is the write flag; exceeding it is a hard failure, not a truncation.
+ *
+ * It also carries the Java's string command interface (`ConfigTree.command`, legacy-app
+ * ConfigTree.java:673-695), which is the only way to poke at a node the UI does not expose.
+ */
+class ConsoleViewModel(
+    address: String,
+    repository: MeterRepository,
+) : ViewModel() {
+
+    private val session = repository.session(address)
+
+    private val _state = MutableStateFlow(ConsoleUiState(connected = session != null))
+    val state: StateFlow<ConsoleUiState> = _state.asStateFlow()
+
+    init {
+        refresh()
+        // Values change constantly while streaming; the table follows them.
+        session?.meter?.link?.let { link ->
+            viewModelScope.launch {
+                link.updates.collect { refresh() }
+            }
+        }
+    }
+
+    fun setFilter(text: String) {
+        _state.value = _state.value.copy(filter = text)
+        refresh()
+    }
+
+    /** Runs one command line, e.g. `CH1:RANGE_I 2` to write or `CH1:RANGE_I` to read. */
+    fun run(commandLine: String) {
+        val link = session?.meter?.link ?: return
+        val trimmed = commandLine.trim()
+        if (trimmed.isEmpty() || _state.value.busy) return
+
+        _state.value = _state.value.copy(busy = true)
+        viewModelScope.launch {
+            val reply = try {
+                link.command(trimmed)?.display() ?: "no reply (timed out, or no such node)"
+            } catch (e: Exception) {
+                "error: ${e.message}"
+            }
+            _state.value = _state.value.copy(
+                busy = false,
+                history = (_state.value.history + ConsoleEntry(trimmed, reply)).takeLast(MAX_HISTORY),
+            )
+            refresh()
+        }
+    }
+
+    private fun refresh() {
+        val tree = session?.meter?.link?.tree ?: return
+        val filter = _state.value.filter.uppercase()
+        val rows = tree.codedNodes.entries
+            .map { (code, node) -> NodeRow(code, node.path, node.type, node.value.display()) }
+            .filter { filter.isEmpty() || it.path.contains(filter) }
+            .sortedBy { it.code }
+
+        _state.value = _state.value.copy(
+            summary = summarise(tree),
+            nodes = rows,
+            probes = probe(tree),
+        )
+    }
+
+    private fun summarise(tree: ConfigTree): String {
+        val count = tree.codedNodes.size
+        val crc = tree.value("ADMIN:CRC32")?.let { (it as? NodeValue.IntVal)?.value }
+        return buildString {
+            append(count)
+            append(" of ")
+            append(SHORT_CODE_LIMIT)
+            append(" addressable nodes")
+            crc?.let { append("  ·  tree CRC ").append(Integer.toHexString(it)) }
+        }
+    }
+
+    /**
+     * The `LOG:` node names come from the v1.0.55 dex string pool, not from documentation, so
+     * "present" here means "this firmware has a node by that name" — nothing more. Whether the
+     * download sequencing works is a separate question this cannot answer.
+     */
+    private fun probe(tree: ConfigTree): List<Probe> = listOf(
+        Probe(
+            question = "Short-code space",
+            detail = "0x80 is the write flag, so a tree cannot address more than " +
+                "$SHORT_CODE_LIMIT nodes",
+            answer = tree.codedNodes.size <= SHORT_CODE_LIMIT,
+        ),
+        Probe(
+            question = "On-meter logging",
+            detail = "LOG:ON, LOG:INTERVAL, LOG:STATUS",
+            answer = listOf("LOG:ON", "LOG:INTERVAL", "LOG:STATUS").all { tree.node(it) != null },
+        ),
+        Probe(
+            question = "Log directory listing",
+            detail = "LOG:POLLDIR, LOG:INFO:INDEX, LOG:INFO:END_TIME, LOG:INFO:N_BYTES",
+            answer = listOf(
+                "LOG:POLLDIR", "LOG:INFO:INDEX", "LOG:INFO:END_TIME", "LOG:INFO:N_BYTES",
+            ).all { tree.node(it) != null },
+        ),
+        Probe(
+            question = "Log download",
+            detail = "LOG:STREAM:INDEX, LOG:STREAM:OFFSET, LOG:STREAM:DATA",
+            answer = listOf(
+                "LOG:STREAM:INDEX", "LOG:STREAM:OFFSET", "LOG:STREAM:DATA",
+            ).all { tree.node(it) != null },
+        ),
+        Probe(
+            question = "Log deletion",
+            detail = "LOG:DELETE",
+            answer = tree.node("LOG:DELETE") != null,
+        ),
+        Probe(
+            question = "No LINK nodes in the tree",
+            detail = "The Java resolved LINK by name in one place and by value in another, so " +
+                "no LINK was ever reachable. If one appears here, that assumption is wrong",
+            answer = tree.countOf(NodeType.LINK) == 0,
+        ),
+    )
+
+    private fun ConfigTree.countOf(type: NodeType): Int {
+        var n = 0
+        walk { if (it.type == type) n++ }
+        return n
+    }
+
+    private companion object {
+        /** Codes run 0x00..0x7F; 0x80 is the write flag (`ConfigTree.java:189`). */
+        const val SHORT_CODE_LIMIT = 128
+        const val MAX_HISTORY = 50
+    }
+}
+
+private fun NodeValue?.display(): String = when (this) {
+    null -> "—"
+    is NodeValue.IntVal -> value.toString()
+    is NodeValue.FloatVal -> value.toString()
+    is NodeValue.StringVal -> "\"$value\""
+    is NodeValue.BytesVal -> "${value.size} bytes"
+}
