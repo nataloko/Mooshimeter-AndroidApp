@@ -12,8 +12,12 @@ import com.mooshim.meter.protocol.asFloat
 import com.mooshim.meter.protocol.asInt
 import com.mooshim.meter.protocol.asString
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -69,9 +73,19 @@ class Mooshimeter(
     private val _state = MutableStateFlow(MeterState())
     val state: StateFlow<MeterState> = _state.asStateFlow()
 
-    /** Raw per-channel values as they arrive, for the graph, which must not miss samples. */
-    private val _samples = MutableStateFlow<Pair<Channel, MeterReading>?>(null)
-    val samples: StateFlow<Pair<Channel, MeterReading>?> = _samples.asStateFlow()
+    /**
+     * Raw per-channel values as they arrive, for the graph, which must not miss samples.
+     *
+     * A SharedFlow rather than a StateFlow: a StateFlow conflates, so a collector that fell even
+     * slightly behind would silently lose points and the trace would develop gaps it gave no
+     * sign of. The buffer absorbs a slow frame; DROP_OLDEST means a genuinely stuck collector
+     * loses the stalest data rather than blocking the meter's read loop.
+     */
+    private val _samples = MutableSharedFlow<Pair<Channel, MeterReading>>(
+        extraBufferCapacity = SAMPLE_BUFFER,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val samples: SharedFlow<Pair<Channel, MeterReading>> = _samples.asSharedFlow()
 
     private var lastAutorangeAt = 0L
 
@@ -103,7 +117,7 @@ class Mooshimeter(
 
     private suspend fun onSample(channel: Channel) {
         val reading = readingFor(channel)
-        _samples.value = channel to reading
+        _samples.emit(channel to reading)
         _state.value = _state.value.copy(
             readings = _state.value.readings + (channel to reading) + (Channel.MATH to mathReading()),
         )
@@ -418,6 +432,9 @@ class Mooshimeter(
         private const val TRIGGER_PAUSE = 0
         private const val TRIGGER_STREAM = 2
         private const val AUTORANGE_COOLDOWN_MILLIS = 500L
+
+        /** Roughly 8 s of headroom at the meter's fastest stream rate. */
+        private const val SAMPLE_BUFFER = 1024
 
         private val AC_CAPABLE = setOf("CURRENT", "VOLTAGE", "AUX_V")
         private val SHARED_INPUTS = setOf("AUX_V", "RESISTANCE", "DIODE")

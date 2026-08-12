@@ -10,7 +10,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /**
@@ -44,7 +43,7 @@ class MeterAudio(
 
     init {
         scope.launch {
-            meter.samples.filterNotNull().collect { (channel, reading) ->
+            meter.samples.collect { (channel, reading) ->
                 // Continuity is checked on every sample of either channel: the diode input can
                 // be on CH1, CH2 or both.
                 if (meter.shouldSoundContinuity()) alerter.alert() else alerter.stop()

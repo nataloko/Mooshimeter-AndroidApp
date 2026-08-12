@@ -16,6 +16,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mooshim.mooshimeter.MooshimeterApplication
 import com.mooshim.mooshimeter.device.MeterRepository
+import com.mooshim.mooshimeter.ui.graph.GraphScreen
+import com.mooshim.mooshimeter.ui.graph.GraphViewModel
 import com.mooshim.mooshimeter.ui.meter.MeterScreen
 import com.mooshim.mooshimeter.ui.meter.MeterViewModel
 import com.mooshim.mooshimeter.ui.scan.ScanScreen
@@ -41,8 +43,10 @@ class MainActivity : ComponentActivity() {
 private object Routes {
     const val SCAN = "scan"
     const val METER = "meter/{address}"
+    const val GRAPH = "graph/{address}"
 
     fun meter(address: String) = "meter/$address"
+    fun graph(address: String) = "graph/$address"
 }
 
 @Composable
@@ -75,6 +79,22 @@ private fun MooshimeterNavHost(repository: MeterRepository) {
                 factory = factoryFor { MeterViewModel(address, repository) },
             )
             MeterScreen(
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
+                onOpenGraph = { navController.navigate(Routes.graph(address)) },
+            )
+        }
+
+        composable(
+            Routes.GRAPH,
+            arguments = listOf(navArgument("address") { type = NavType.StringType }),
+        ) { entry ->
+            val address = entry.arguments?.getString("address").orEmpty()
+            val viewModel: GraphViewModel = viewModel(
+                key = "graph-$address",
+                factory = factoryFor { GraphViewModel(address, repository) },
+            )
+            GraphScreen(
                 viewModel = viewModel,
                 onBack = { navController.popBackStack() },
             )

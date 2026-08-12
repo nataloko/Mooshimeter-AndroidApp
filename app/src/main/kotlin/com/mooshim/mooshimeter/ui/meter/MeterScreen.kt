@@ -54,6 +54,7 @@ import com.mooshim.mooshimeter.ui.theme.Channel2Color
 fun MeterScreen(
     viewModel: MeterViewModel,
     onBack: () -> Unit,
+    onOpenGraph: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -96,7 +97,7 @@ fun MeterScreen(
             HorizontalDivider()
             MathRow(state, viewModel)
             SamplingRow(state, viewModel)
-            LoggingRow(state, viewModel)
+            LoggingRow(state, viewModel, onOpenGraph)
         }
     }
 }
@@ -232,7 +233,7 @@ private fun SamplingRow(state: MeterState, viewModel: MeterViewModel) {
 }
 
 @Composable
-private fun LoggingRow(state: MeterState, viewModel: MeterViewModel) {
+private fun LoggingRow(state: MeterState, viewModel: MeterViewModel, onOpenGraph: () -> Unit) {
     // The meter reports why logging is unavailable; surface that instead of a dead button.
     val loggable = state.loggingStatus == 0
     Row(
@@ -254,6 +255,9 @@ private fun LoggingRow(state: MeterState, viewModel: MeterViewModel) {
                 },
                 maxLines = 1,
             )
+        }
+        Button(onClick = onOpenGraph, modifier = Modifier.weight(1f)) {
+            Text("GRAPH", maxLines = 1)
         }
     }
 }
