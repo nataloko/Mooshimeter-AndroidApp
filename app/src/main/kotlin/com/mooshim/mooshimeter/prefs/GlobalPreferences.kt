@@ -18,6 +18,7 @@ data class GlobalPrefs(
     val useFahrenheit: Boolean = false,
     val vibrationAlert: Boolean = false,
     val showSimulatedMeter: Boolean = true,
+    val showAllBleDevices: Boolean = false,
 )
 
 private val Context.globalDataStore: DataStore<Preferences> by preferencesDataStore(name = "global")
@@ -40,6 +41,7 @@ class GlobalPreferences(private val context: Context, private val scope: Corouti
                 useFahrenheit = prefs[USE_FAHRENHEIT] ?: false,
                 vibrationAlert = prefs[VIBRATION_ALERT] ?: false,
                 showSimulatedMeter = prefs[SHOW_SIMULATED_METER] ?: true,
+                showAllBleDevices = prefs[SHOW_ALL_BLE_DEVICES] ?: false,
             )
         }
         .stateIn(scope, SharingStarted.Eagerly, GlobalPrefs())
@@ -47,6 +49,7 @@ class GlobalPreferences(private val context: Context, private val scope: Corouti
     fun setUseFahrenheit(value: Boolean) = put(USE_FAHRENHEIT, value)
     fun setVibrationAlert(value: Boolean) = put(VIBRATION_ALERT, value)
     fun setShowSimulatedMeter(value: Boolean) = put(SHOW_SIMULATED_METER, value)
+    fun setShowAllBleDevices(value: Boolean) = put(SHOW_ALL_BLE_DEVICES, value)
 
     private fun put(key: Preferences.Key<Boolean>, value: Boolean) {
         scope.launch { context.globalDataStore.edit { it[key] = value } }
@@ -56,5 +59,6 @@ class GlobalPreferences(private val context: Context, private val scope: Corouti
         val USE_FAHRENHEIT = booleanPreferencesKey("USE_FAHRENHEIT")
         val VIBRATION_ALERT = booleanPreferencesKey("VIBRATION_ALERT")
         val SHOW_SIMULATED_METER = booleanPreferencesKey("SHOW_SIMULATED_METER")
+        val SHOW_ALL_BLE_DEVICES = booleanPreferencesKey("SHOW_ALL_BLE_DEVICES")
     }
 }

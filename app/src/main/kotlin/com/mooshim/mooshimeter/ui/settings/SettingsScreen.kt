@@ -70,6 +70,14 @@ fun SettingsScreen(
                 checked = prefs.showSimulatedMeter,
                 onChange = preferences::setShowSimulatedMeter,
             )
+            HorizontalDivider()
+            SettingRow(
+                title = "Show all Bluetooth LE devices",
+                subtitle = "Diagnostic: lists everything in range, not just Mooshimeters. " +
+                    "Use it if a meter is switched on but never appears.",
+                checked = prefs.showAllBleDevices,
+                onChange = preferences::setShowAllBleDevices,
+            )
         }
     }
 }

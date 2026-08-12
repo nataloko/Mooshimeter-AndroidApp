@@ -29,13 +29,19 @@ data class DiscoveredMeter(
     val rssi: Int?,
     val buildTime: Int?,
     val simulated: Boolean = false,
+    /** False only for the diagnostic scan, which reports every BLE device in range. */
+    val isMeter: Boolean = true,
+    /** The meter is sitting in its bootloader and has no measurement service to connect to. */
+    val oadMode: Boolean = false,
 ) {
     /**
      * Firmware older than Feb 2016 speaks an entirely different protocol — one GATT
      * characteristic per packed C struct — which this rewrite deliberately does not support.
      * `BLEDeviceBase.chooseSubclass` (legacy-app BLEDeviceBase.java:89-109).
      */
-    val supported: Boolean get() = simulated || (buildTime ?: 0) >= LEGACY_FIRMWARE_CUTOFF
+    val supported: Boolean
+        get() = simulated ||
+            (isMeter && !oadMode && (buildTime ?: 0) >= LEGACY_FIRMWARE_CUTOFF)
 
     companion object {
         const val LEGACY_FIRMWARE_CUTOFF = 1454355414

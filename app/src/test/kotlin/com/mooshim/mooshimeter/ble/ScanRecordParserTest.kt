@@ -89,4 +89,47 @@ class ScanRecordParserTest {
             field(0xFF, littleEndian(99))
         assertEquals(99, ScanRecordParser.parse(record).buildTime)
     }
+
+    /**
+     * Two advertisements captured off the air on a Pixel 8a, from devices that are emphatically
+     * not meters. Both are dominated by AD type 0x16 (service data), which is what nearly every
+     * BLE sensor in a house emits; neither carries a 0xFF field. Pinned because a walker that
+     * mis-steps on a length byte tends to land inside a payload and read a plausible-looking
+     * integer out of it — which would show up as a phantom firmware date on a stranger's
+     * thermometer rather than as a crash.
+     *
+     * The thermometer's 32 bytes are not a typo: `ScanRecord.getBytes()` hands back the
+     * advertisement *and* the scan response concatenated, so a record can reach 62 bytes. Its
+     * name field also ends on the very last byte, which is exactly the boundary case the
+     * original dropped.
+     */
+    @Test
+    fun `real captured advertisements from non-meters yield nothing`() {
+        // ATC_1C62EF#2B — an ATC-firmware BLE thermometer, advertisement plus scan response.
+        val thermometer = hex(
+            "0201060D16D2FC4000410CC60A100011010E094154435F314336324546233242",
+        )
+        // TimeBox-Evo-light — flags plus a complete local name, zero-padded by the radio.
+        val lamp = hex("020102120954696D65426F782D45766F2D6C69676874") + ByteArray(9)
+
+        for (record in listOf(thermometer, lamp)) {
+            val parsed = ScanRecordParser.parse(record)
+            assertEquals(emptyList<java.util.UUID>(), parsed.serviceUuids)
+            assertEquals(null, parsed.buildTime)
+        }
+    }
+
+    /** The same thermometer record, with the name proving the walk reached the final byte. */
+    @Test
+    fun `a captured record whose last field ends on the last byte is fully walked`() {
+        val thermometer = hex(
+            "0201060D16D2FC4000410CC60A100011010E094154435F314336324546233242",
+        )
+        assertEquals(32, thermometer.size)
+        // Type 0x09 at offset 18, 13 bytes of payload ending on byte 31.
+        assertEquals("ATC_1C62EF#2B", String(thermometer, 19, 13))
+    }
+
+    private fun hex(text: String): ByteArray =
+        ByteArray(text.length / 2) { text.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 }

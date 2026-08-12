@@ -186,9 +186,9 @@ private fun MeterTile(
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                 )
-                if (!meter.supported) {
+                unsupportedReason(meter)?.let {
                     Text(
-                        "Firmware predates Feb 2016 — not supported by this app",
+                        it,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -204,6 +204,14 @@ private fun MeterTile(
             }
         }
     }
+}
+
+/** Why a tile cannot be tapped, or null if it can. */
+private fun unsupportedReason(meter: DiscoveredMeter): String? = when {
+    meter.supported -> null
+    !meter.isMeter -> "Not a Mooshimeter — listed because the diagnostic scan is on"
+    meter.oadMode -> "In firmware-update mode; power it off and on again"
+    else -> "Firmware predates Feb 2016 — not supported by this app"
 }
 
 private val buildTimeFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
