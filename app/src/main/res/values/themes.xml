@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Compose supplies the real theming. This exists so the manifest has something to point
+      at and so the window background is right before the first frame is drawn.
+
+      Framework Material has no DayNight variant (that name belongs to AppCompat, which this
+      app does not depend on), so light and dark are split across values/ and values-night/.
+    -->
+    <style name="Theme.Mooshimeter" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

@@ -1,66 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.mooshim.mooshimeter"
-    android:versionCode="2"
-    android:versionName="1.02" >
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-sdk
-        android:minSdkVersion="18"
-        android:targetSdkVersion="19" />
+    <!--
+      minSdk 31 means a single Bluetooth permission path. No ACCESS_FINE_LOCATION:
+      neverForLocation asserts we do not derive location from BLE scans, which is true.
+      The legacy BLUETOOTH / BLUETOOTH_ADMIN permissions are maxSdkVersion 30 and not needed.
+    -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <uses-permission android:name="android.permission.BLUETOOTH" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Foreground service keeps the GATT link and its ~20 s heartbeat alive with the
+         screen off, which is what the spoken-readout feature depends on. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="true" />
 
     <application
-        android:name=".activities.MyApplication"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.Holo.Light" >
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Mooshimeter">
 
         <activity
-            android:name=".activities.ScanActivity"
+            android:name=".ui.MainActivity"
+            android:exported="true"
             android:label="@string/app_name"
-            android:screenOrientation="portrait" >
+            android:theme="@style/Theme.Mooshimeter">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity
-            android:name=".activities.GlobalPreferencesActivity"
-            android:parentActivityName=".activities.ScanActivity"
-            android:configChanges="orientation|screenSize"
-            android:screenOrientation="portrait" />
-        <activity
-            android:name=".activities.DeviceActivity"
-            android:parentActivityName=".activities.ScanActivity"
-            android:configChanges="orientation|screenSize"
-            android:screenOrientation="portrait" />
-        <activity
-            android:name=".activities.GraphingActivity"
-            android:parentActivityName=".activities.ScanActivity"
-            android:configChanges="orientation|screenSize"
-            android:screenOrientation="landscape" />
-        <activity
-            android:name=".activities.OADActivity"
-            android:parentActivityName=".activities.ScanActivity"
-            android:screenOrientation="portrait" />
-        <activity
-            android:name=".activities.PreferencesActivity"
-            android:parentActivityName=".activities.DeviceActivity"
-            android:screenOrientation="portrait" />
-        <meta-data
-            android:name="io.fabric.ApiKey"
-            android:value="c6f4868d73a7c8ad3d1fe30f0408e19b65cdc775" />
+
     </application>
+
 </manifest>
