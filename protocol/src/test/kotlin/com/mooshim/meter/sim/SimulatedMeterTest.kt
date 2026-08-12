@@ -191,8 +191,14 @@ class SimulatedMeterTest {
             )
         }
 
+    /**
+     * The reason `refreshAll()` was not ported. It read every short code from 3 upward
+     * (ConfigTree.java:697-707), which on this firmware would sweep across LOG:POLLDIR and
+     * LOG:STREAM:*, where a read is not a passive operation. The fixed list must stay away from
+     * them, and now that the simulator actually has those nodes this asserts something.
+     */
     @Test
-    fun `initial state reads skip nodes this firmware lacks`() =
+    fun `initial state reads never touch the log stream nodes`() =
         runTest(UnconfinedTestDispatcher()) {
             val (link, transport) = harness()
             link.attachTree()
@@ -201,14 +207,24 @@ class SimulatedMeterTest {
             assertTrue("should have read the basics", state.containsKey("PCB_VERSION"))
             assertTrue(state.containsKey("CH1:VALUE"))
 
-            // The simulated tree has no LOG download subtree, exactly as older firmware would
-            // not — and nothing should throw.
-            assertNull(link.tree.node("LOG:STREAM:INDEX"))
+            assertNotNull("the subtree is present to be avoided", link.tree.node("LOG:STREAM:INDEX"))
             assertTrue(
-                "must not have asked for absent nodes",
-                transport.requestLog.none { it.contains("LOG:STREAM") },
+                "must not have touched a node whose read has side effects",
+                transport.requestLog.none {
+                    it.contains("LOG:STREAM") || it.contains("LOG:POLLDIR")
+                },
             )
+        }
 
+    @Test
+    fun `absent nodes are skipped rather than throwing`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (link, transport) = harness()
+            link.attachTree()
+
+            val state = link.readInitialState(listOf("PCB_VERSION", "NOT:A:REAL:NODE", "BAT_V"))
+            assertEquals(setOf("PCB_VERSION", "BAT_V"), state.keys)
+            assertTrue(transport.requestLog.none { it.contains("NOT:A:REAL") })
         }
 
     @Test

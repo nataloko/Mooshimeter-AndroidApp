@@ -116,7 +116,75 @@ class FakeMeterTransport(
             // from the previous configuration.
             "CH1:MAPPING", "CH1:RANGE_I" -> refreshChannel("CH1")
             "CH2:MAPPING", "CH2:RANGE_I" -> refreshChannel("CH2")
+
+            "LOG:POLLDIR" -> if (value.asInt == 1) scope.launch { emitDirectory() }
+            "LOG:STREAM:OFFSET" -> streamOffset = value.asInt ?: 0
+            "LOG:STREAM:INDEX" -> {
+                val index = value.asInt ?: -1
+                if (index < 0) stopDownload() else scope.launch { streamLog(index) }
+            }
+            "LOG:DELETE" -> logs.removeAll { it.index == value.asInt }
         }
+    }
+
+    // ---- On-meter logs ----
+
+    /** One file on the meter's SD card. */
+    private class StoredLog(val index: Int, val endTimeUtc: Int, val body: ByteArray)
+
+    private val logs = mutableListOf(
+        StoredLog(1, 1_700_000_000, csv(rows = 40, start = 1_699_999_600)),
+        StoredLog(2, 1_700_086_400, csv(rows = 900, start = 1_700_085_500)),
+    )
+
+    private var streamOffset = 0
+    private var downloadJob: Job? = null
+
+    /**
+     * Answers `LOG:POLLDIR 1` with one (INDEX, END_TIME, N_BYTES) triple per file.
+     *
+     * Order matters: v1.0.55's `LOG:INFO:INDEX` handler *creates* the entry and the other two
+     * fill it in, so INDEX must arrive first (`MooshimeterDevice$25.onReceived`).
+     */
+    private suspend fun emitDirectory() {
+        for (log in logs.toList()) {
+            notifyPath("LOG:INFO:INDEX", NodeValue.IntVal(log.index))
+            notifyPath("LOG:INFO:END_TIME", NodeValue.IntVal(log.endTimeUtc))
+            notifyPath("LOG:INFO:N_BYTES", NodeValue.IntVal(log.body.size))
+        }
+    }
+
+    /**
+     * Streams one file from [streamOffset] in 19-byte-payload notifications.
+     *
+     * The meter sends no end-of-file marker: v1.0.55 decides a download is finished by
+     * comparing the bytes on disk against `LOG:INFO:N_BYTES`
+     * (`MooshimeterDevice$28.onReceived`). So this just stops when it runs out.
+     */
+    private fun streamLog(index: Int) {
+        val log = logs.firstOrNull { it.index == index } ?: return
+        stopDownload()
+        val from = streamOffset.coerceIn(0, log.body.size)
+        downloadJob = scope.launch {
+            var offset = from
+            while (isActive && offset < log.body.size) {
+                val end = minOf(offset + LOG_CHUNK_BYTES, log.body.size)
+                notifyPath("LOG:STREAM:DATA", NodeValue.BytesVal(log.body.copyOfRange(offset, end)))
+                offset = end
+                delay(LOG_CHUNK_DELAY_MILLIS)
+            }
+        }
+    }
+
+    private fun stopDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+    }
+
+    private suspend fun notifyPath(path: String, value: NodeValue) {
+        val node = tree.node(path) ?: return
+        node.value = value
+        notify(node, value)
     }
 
     private fun refreshChannel(channel: String) {
@@ -302,5 +370,32 @@ class FakeMeterTransport(
         const val BATTERY_START = 2.95
         const val BATTERY_DROOP_PER_SECOND = 0.0002
         const val BATTERY_FLOOR = 2.0f
+
+        /**
+         * Payload per LOG:STREAM:DATA notification.
+         *
+         * Chosen to straddle the 19-byte packet boundary rather than sit on it, so every
+         * download exercises multi-packet reassembly rather than accidentally avoiding it.
+         */
+        const val LOG_CHUNK_BYTES = 64
+        const val LOG_CHUNK_DELAY_MILLIS = 4L
+
+        /**
+         * A log file as the meter writes it: a header row then one row per sample. The real
+         * format is whatever the firmware emits; v1.0.55 treats the payload as text and appends
+         * it verbatim (`new String(bytes)` in its LOG:STREAM:DATA handler), so this app does
+         * the same and does not attempt to parse it on the way in.
+         */
+        fun csv(rows: Int, start: Int): ByteArray = buildString {
+            append("Time [UTC], CH1 [A], CH2 [V]\n")
+            for (i in 0 until rows) {
+                append(start + i)
+                append(", ")
+                append("%.5f".format(0.5 + 0.01 * (i % 17)))
+                append(", ")
+                append("%.4f".format(11.9 + 0.005 * (i % 23)))
+                append('\n')
+            }
+        }.toByteArray()
     }
 }

@@ -78,11 +78,31 @@ object SimulatedTree {
             chooser("DEPTH", plain("32"), plain("64"), plain("128"), plain("256")),
             chooser("TRIGGER", plain("OFF"), plain("SINGLE"), plain("CONTINUOUS")),
         ),
+        // The download half of this subtree is reverse-engineered from the shipping v1.0.55
+        // dex — node names from its string pool, sequencing from `MooshimeterDevice.downloadLog`
+        // and the notification handlers it installs. It is modelled here so the download
+        // pipeline is exercisable without hardware; whether a given meter's firmware actually
+        // carries these nodes is what the protocol console answers.
         plain(
             "LOG",
             value(NodeType.VAL_U8, "ON"),
             value(NodeType.VAL_U16, "INTERVAL"),
             value(NodeType.VAL_U8, "STATUS"),
+            value(NodeType.VAL_U8, "POLLDIR"),
+            plain(
+                "INFO",
+                value(NodeType.VAL_U16, "INDEX"),
+                value(NodeType.VAL_U32, "END_TIME"),
+                value(NodeType.VAL_U32, "N_BYTES"),
+            ),
+            plain(
+                "STREAM",
+                // Signed: -1 cancels an in-flight download ("LOG:STREAM:INDEX -1").
+                value(NodeType.VAL_S16, "INDEX"),
+                value(NodeType.VAL_U32, "OFFSET"),
+                value(NodeType.VAL_BIN, "DATA"),
+            ),
+            value(NodeType.VAL_U16, "DELETE"),
         ),
         value(NodeType.VAL_FLT, "REAL_PWR"),
         channel("CH1", "CURRENT", currentRanges),
