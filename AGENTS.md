@@ -14,8 +14,14 @@ a Kotlin/Compose app targeting Android 17 (API 37), minSdk 31.
 Work happens on `rewrite-kotlin-compose`. `master` is the untouched 2019 upstream state.
 `origin` is the fork; `upstream` is `mooshim/Mooshimeter-AndroidApp`.
 
-The plan and milestone list live at `~/.claude/plans/nifty-cuddling-meteor.md`. Milestones M0
-(toolchain) and M1 (protocol) are done.
+The plan and milestone list live at `~/.claude/plans/nifty-cuddling-meteor.md`. M0 (toolchain),
+M1 (protocol), M2 (scan), M4 (simulator), M6 (audio) and M7 (graph) are done. M3 and M5 are
+written but their hardware checks are outstanding — say so plainly rather than implying
+otherwise.
+
+**The protocol console is the first thing to open on a real meter.** Connect, tap `{}` on the
+meter screen: it prints the node table and answers, on sight, whether this firmware carries the
+`LOG:` download subtree and whether the tree stays inside the 128-node short-code space.
 
 ## Layout
 
@@ -87,6 +93,31 @@ Each of these fails silently or crashes only on a device, never in a unit test.
   service crash above was found. `assembleRelease` produces an unsigned APK; sign it with the
   debug keystore via `apksigner` to try it, and do not add a debug signing config to the
   release build type.
+- **Do not sort the scan list by RSSI.** Signal strength updates several times a second, so a
+  sorted list reshuffles under the user's finger and they tap the wrong device. First-seen
+  order, always.
+- **`ScanRecord.getBytes()` can exceed 31 bytes.** It hands back the advertisement *and* the
+  scan response concatenated, so a record reaches 62. Any parser bound to 31 is wrong; there is
+  a test pinned to a 32-byte record captured off the air.
+
+## Answered on hardware
+
+The BLE work was verified on a Pixel 8a (API 37) with no meter present, by scanning real
+traffic and connecting to an ordinary BLE sensor. What that settled:
+
+- **Service discovery works without `BluetoothGatt.refresh()`.** This was the plan's biggest
+  open risk — the original reflectively called that hidden method and its comment claims
+  discovery fails without it. A fresh connect to a never-before-seen device discovered services
+  normally. Still unsettled: the case the comment actually describes, a meter whose service
+  table another app has already cached. `GattConnection` retries the whole connect three times
+  for exactly that.
+- **The 10 s connect timeout and the retry loop earn their keep.** Against a sensor that only
+  wakes to advertise, attempts 1 and 2 timed out and attempt 3 connected. Do not shorten either.
+- **Android 17 replaced the `connectGatt` overloads** with
+  `connectGatt(BluetoothGattConnectionSettings, Executor, BluetoothGattCallback)`. Worth using:
+  `setAutomaticMtuEnabled(false)` declines the MTU exchange, which this 20-byte-framed protocol
+  has no use for, and the older overloads cannot decline. The pre-37 path is still there for
+  minSdk 31.
 
 ## Protocol invariants — do not "clean these up"
 
