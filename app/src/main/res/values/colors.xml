@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Launcher icon background. Dark slate rather than a bright colour: the foreground gauge is
+      white with a red needle, and it needs a ground that stays legible under the heavy shadow
+      launchers cast on adaptive icons.
+    -->
+    <color name="ic_launcher_background">#FF263238</color>
+</resources>
