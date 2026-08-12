@@ -66,6 +66,28 @@ Two AGP 9 behaviours that will waste your time otherwise:
 to a tracked file during configuration; the old `version.properties` scheme did, which is why
 the configuration cache could never be used.
 
+## Platform traps already paid for
+
+Each of these fails silently or crashes only on a device, never in a unit test.
+
+- **Text-to-speech needs a `<queries>` entry for `TTS_SERVICE`.** Since targetSdk 30 the engine
+  lives in a package the app cannot see by default, so `TextToSpeech` never becomes ready and
+  the readout is simply silent. The only clue is `AppsFilter: ... BLOCKED` in logcat.
+- **The `connectedDevice` foreground service type needs a *granted* Bluetooth permission**, not
+  merely a declared one, at the moment `startForeground` runs — otherwise the platform throws
+  `SecurityException` and kills the process. The service is therefore never started for a
+  simulated session, and `startForeground` is wrapped anyway.
+- **Compose `Canvas` does not clip to its own bounds.** A trace panned off the top or bottom
+  will happily draw over the controls below it. `Modifier.clipToBounds()`.
+- **Do not flip a `LaunchedEffect`'s key before awaiting inside it.** Doing so restarts the
+  effect and cancels the work it was about to do — that is why the graph's pan/zoom hint never
+  appeared until the order was swapped.
+- **Test the release build on a device, not just `assembleRelease`.** It carries its own
+  applicationId, so it starts with no runtime permissions granted — which is how the foreground
+  service crash above was found. `assembleRelease` produces an unsigned APK; sign it with the
+  debug keystore via `apksigner` to try it, and do not add a debug signing config to the
+  release build type.
+
 ## Protocol invariants — do not "clean these up"
 
 `protocol/` encodes a decade-old wire format. Several things look like bugs and are not.
