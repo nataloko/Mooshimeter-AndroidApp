@@ -14,10 +14,10 @@ a Kotlin/Compose app targeting Android 17 (API 37), minSdk 31.
 Work happens on `rewrite-kotlin-compose`. `master` is the untouched 2019 upstream state.
 `origin` is the fork; `upstream` is `mooshim/Mooshimeter-AndroidApp`.
 
-The plan and milestone list live at `~/.claude/plans/nifty-cuddling-meteor.md`. M0 (toolchain),
-M1 (protocol), M2 (scan), M4 (simulator), M6 (audio) and M7 (graph) are done. M3 and M5 are
-written but their hardware checks are outstanding — say so plainly rather than implying
-otherwise.
+The plan and milestone list live at `~/.claude/plans/nifty-cuddling-meteor.md`. Every milestone
+is written. M3 (connect), M5 (readings) and M8 (logs) are **written but unverified against a
+physical meter** — the whole app has only ever run against the simulator and, for the BLE layer,
+against ordinary Bluetooth devices in range. Say that plainly rather than implying otherwise.
 
 **The protocol console is the first thing to open on a real meter.** Connect, tap `{}` on the
 meter screen: it prints the node table and answers, on sight, whether this firmware carries the
@@ -42,7 +42,8 @@ Three rules about layout, in order of how much damage breaking them causes:
 3. **`Mooshimeter_1.0.55+(2590)_APKPure.xapk` in the repo root is load-bearing.** It is
    gitignored (`*.xapk`) but do not delete it. The vendor shipped v1.0.55 without ever
    publishing that source, and its dex is the only source of truth for the SD-log download
-   protocol (`LOG:POLLDIR`, `LOG:INFO:*`, `LOG:STREAM:*`, `LOG:DELETE`).
+   protocol. What has been read out of it so far is written up under "The log protocol" below,
+   so that work does not need repeating.
 
 ## Commands
 
@@ -140,6 +141,37 @@ Each has a test that fails loudly and a comment explaining why.
 Deviations from the Java are allowed, but each one must be named in a comment, justified, and
 covered by a test. Three exist so far: unsigned U8/U16 decode, little-endian sample buffers at
 every width, and a byte queue replacing per-byte `ArrayList.remove(0)`.
+
+## The log protocol
+
+Reverse-engineered from the v1.0.55 dex — node names from its string pool, sequencing from
+`MooshimeterDevice.downloadLog` and the notification handlers it installs. Modelled in
+`FakeMeterTransport` and driven by `MeterLogs`, so it is exercisable without hardware. **None of
+it is verified against a physical meter.**
+
+| Step | Wire |
+|---|---|
+| List files | write `LOG:POLLDIR 1` |
+| One entry | notifications `LOG:INFO:INDEX`, then `:END_TIME`, then `:N_BYTES` |
+| Download | write `LOG:STREAM:OFFSET <n>`, then `LOG:STREAM:INDEX <n>` |
+| Data | `LOG:STREAM:DATA` notifications, ordinary multi-packet reassembly, appended verbatim |
+| Cancel | write `LOG:STREAM:INDEX -1` |
+| Delete | write `LOG:DELETE <n>` |
+
+Three things about it are easy to get wrong:
+
+- **The triple is ordered.** `INDEX` *creates* the directory entry and the other two fill in the
+  one it created (`MooshimeterDevice$25-$27`). Reordering silently attaches a size to the wrong
+  file.
+- **There is no end-of-file marker.** v1.0.55 decides a download is finished by comparing bytes
+  on disk against `N_BYTES` (`MooshimeterDevice$28.onReceived`), and so does this app. That is
+  also why resume needs no bookkeeping: the offset *is* the file's length.
+- **There is no directory terminator either.** The meter just stops notifying, so "the listing
+  finished" is a quiet period. `LogsViewModel` waits two seconds.
+
+`refreshAll()` would sweep across `LOG:POLLDIR` and `LOG:STREAM:*`, where a read is not passive.
+That is the concrete reason it was not ported, and there is a test asserting the fixed read list
+never touches them.
 
 ## Out of scope — do not implement
 
