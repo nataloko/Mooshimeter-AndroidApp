@@ -117,6 +117,8 @@ private fun ChannelBlock(
     val offset = state.offsets[channel] ?: 0f
     val speechOn by viewModel.speechOn.collectAsStateWithLifecycle()
     val speaking = speechOn[channel] == true
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val autoRange = prefs.autoRange[channel] != false
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -129,10 +131,18 @@ private fun ChannelBlock(
                 onSelect = { viewModel.setInput(channel, it) },
                 modifier = Modifier.weight(2f),
             )
+            // "AUTORANGE" is prepended at index 0, so choice 0 means auto and every other
+            // choice is a fixed range (legacy-app DeviceActivity.java:420-433).
             MenuButton(
-                label = ranges.getOrNull(selectedRange)?.label ?: "—",
-                options = ranges.map { it.label },
-                onSelect = { viewModel.setRange(channel, it) },
+                label = when {
+                    autoRange -> "AUTO " + (ranges.getOrNull(selectedRange)?.label ?: "")
+                    else -> ranges.getOrNull(selectedRange)?.label ?: "—"
+                },
+                options = listOf("AUTORANGE") + ranges.map { it.label },
+                onSelect = { choice ->
+                    viewModel.setAutoRange(channel, choice == 0)
+                    if (choice > 0) viewModel.setRange(channel, choice - 1)
+                },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -213,24 +223,38 @@ private fun MathRow(state: MeterState, viewModel: MeterViewModel) {
 
 @Composable
 private fun SamplingRow(state: MeterState, viewModel: MeterViewModel) {
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         MenuButton(
-            label = "${state.sampleRates.getOrNull(state.sampleRateIndex) ?: "—"} Hz",
-            options = state.sampleRates.map { "$it Hz" },
-            onSelect = { viewModel.setSampleRate(it) },
+            label = prefix(prefs.autoRate) +
+                "${state.sampleRates.getOrNull(state.sampleRateIndex) ?: "—"} Hz",
+            options = listOf(AUTO) + state.sampleRates.map { "$it Hz" },
+            onSelect = { choice ->
+                viewModel.setAutoRate(choice == 0)
+                if (choice > 0) viewModel.setSampleRate(choice - 1)
+            },
             modifier = Modifier.weight(1f),
         )
         MenuButton(
-            label = "${state.bufferDepths.getOrNull(state.bufferDepthIndex) ?: "—"} smpl",
-            options = state.bufferDepths.map { "$it smpl" },
-            onSelect = { viewModel.setBufferDepth(it) },
+            label = prefix(prefs.autoDepth) +
+                "${state.bufferDepths.getOrNull(state.bufferDepthIndex) ?: "—"} smpl",
+            options = listOf(AUTO) + state.bufferDepths.map { "$it smpl" },
+            onSelect = { choice ->
+                viewModel.setAutoDepth(choice == 0)
+                if (choice > 0) viewModel.setBufferDepth(choice - 1)
+            },
             modifier = Modifier.weight(1f),
         )
     }
 }
+
+private const val AUTO = "AUTO"
+
+private fun prefix(auto: Boolean) = if (auto) "AUTO " else ""
 
 @Composable
 private fun LoggingRow(state: MeterState, viewModel: MeterViewModel, onOpenGraph: () -> Unit) {

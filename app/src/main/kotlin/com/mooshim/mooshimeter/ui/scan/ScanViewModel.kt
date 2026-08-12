@@ -36,12 +36,20 @@ class ScanViewModel(
 
     init {
         refreshPermissionState()
-        // The simulated meter is always listed in debug builds, so the app is usable — and
-        // testable — with no hardware present.
-        _state.value = _state.value.copy(meters = listOf(MeterRepository.SIMULATED))
         viewModelScope.launch {
             repository.sessions.collect { sessions ->
                 _state.value = _state.value.copy(connected = sessions.keys)
+            }
+        }
+        // Listing the simulated meter is what makes the app usable — and testable — with no
+        // hardware present. It is a preference rather than a build flag so it can be turned
+        // off once a real meter is to hand.
+        viewModelScope.launch {
+            repository.globalPreferences.state.collect { prefs ->
+                _state.value = _state.value.copy(
+                    meters = if (prefs.showSimulatedMeter) listOf(MeterRepository.SIMULATED)
+                    else emptyList(),
+                )
             }
         }
     }

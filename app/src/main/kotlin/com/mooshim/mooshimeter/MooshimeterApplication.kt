@@ -4,6 +4,11 @@ import android.app.Application
 import android.util.Log
 import com.mooshim.meter.protocol.MeterLog
 import com.mooshim.mooshimeter.device.MeterRepository
+import com.mooshim.mooshimeter.prefs.GlobalPreferences
+import com.mooshim.mooshimeter.prefs.MeterPreferencesStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * Owns the meter repository for the life of the process.
@@ -14,7 +19,18 @@ import com.mooshim.mooshimeter.device.MeterRepository
  */
 class MooshimeterApplication : Application() {
 
-    val repository: MeterRepository by lazy { MeterRepository(this) }
+    /** Outlives every screen; cancelled only with the process. */
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val globalPreferences: GlobalPreferences by lazy { GlobalPreferences(this, appScope) }
+
+    val repository: MeterRepository by lazy {
+        MeterRepository(
+            context = this,
+            globalPreferences = globalPreferences,
+            meterPreferences = MeterPreferencesStore(this, appScope, globalPreferences),
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()

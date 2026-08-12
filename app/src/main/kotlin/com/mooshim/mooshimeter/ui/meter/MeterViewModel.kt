@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mooshim.meter.device.Channel
 import com.mooshim.meter.device.MathMode
+import com.mooshim.meter.device.MeterPreferences
 import com.mooshim.meter.device.MeterState
 import com.mooshim.mooshimeter.device.MeterRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +52,16 @@ class MeterViewModel(
     fun toggleSpeech(channel: Channel) {
         session?.audio?.toggleSpeech(channel)
     }
+
+    /** Per-meter settings; the auto-range flags drive both the menus and the autorange loop. */
+    val preferences: StateFlow<MeterPreferences> = repository.meterPreferences.state(address)
+
+    fun setAutoRange(channel: Channel, auto: Boolean) =
+        repository.meterPreferences.setAutoRange(address, channel, auto)
+
+    fun setAutoRate(auto: Boolean) = repository.meterPreferences.setAutoRate(address, auto)
+
+    fun setAutoDepth(auto: Boolean) = repository.meterPreferences.setAutoDepth(address, auto)
 
     fun loggingStatusMessage(status: Int): String =
         session?.meter?.loggingStatusMessage(status) ?: ""

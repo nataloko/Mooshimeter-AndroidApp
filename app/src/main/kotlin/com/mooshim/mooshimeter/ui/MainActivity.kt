@@ -22,6 +22,8 @@ import com.mooshim.mooshimeter.ui.meter.MeterScreen
 import com.mooshim.mooshimeter.ui.meter.MeterViewModel
 import com.mooshim.mooshimeter.ui.scan.ScanScreen
 import com.mooshim.mooshimeter.ui.scan.ScanViewModel
+import com.mooshim.mooshimeter.ui.settings.SettingsScreen
+import androidx.compose.ui.platform.LocalContext
 import com.mooshim.mooshimeter.ui.theme.MooshimeterTheme
 
 class MainActivity : ComponentActivity() {
@@ -44,6 +46,7 @@ private object Routes {
     const val SCAN = "scan"
     const val METER = "meter/{address}"
     const val GRAPH = "graph/{address}"
+    const val SETTINGS = "settings"
 
     fun meter(address: String) = "meter/$address"
     fun graph(address: String) = "graph/$address"
@@ -63,7 +66,16 @@ private fun MooshimeterNavHost(repository: MeterRepository) {
             ScanScreen(
                 viewModel = viewModel,
                 onMeterOpened = { address -> navController.navigate(Routes.meter(address)) },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 modifier = Modifier,
+            )
+        }
+
+        composable(Routes.SETTINGS) {
+            SettingsScreen(
+                preferences = (LocalContext.current.applicationContext as MooshimeterApplication)
+                    .globalPreferences,
+                onBack = { navController.popBackStack() },
             )
         }
 

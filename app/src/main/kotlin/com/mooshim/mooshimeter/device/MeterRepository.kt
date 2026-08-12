@@ -2,7 +2,8 @@ package com.mooshim.mooshimeter.device
 
 import android.content.Context
 import com.mooshim.meter.device.Mooshimeter
-import com.mooshim.meter.device.MeterPreferences
+import com.mooshim.mooshimeter.prefs.GlobalPreferences
+import com.mooshim.mooshimeter.prefs.MeterPreferencesStore
 import com.mooshim.mooshimeter.service.MeterConnectionService
 import com.mooshim.meter.protocol.InMemoryTreeCache
 import com.mooshim.meter.protocol.MeterLink
@@ -17,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -67,7 +69,8 @@ class MeterSession(
 class MeterRepository(
     private val context: Context,
     private val treeCache: TreeCache = InMemoryTreeCache(),
-    private val preferences: () -> MeterPreferences = { MeterPreferences() },
+    val globalPreferences: GlobalPreferences,
+    val meterPreferences: MeterPreferencesStore,
 ) {
     private val _sessions = MutableStateFlow<Map<String, MeterSession>>(emptyMap())
     val sessions: StateFlow<Map<String, MeterSession>> = _sessions.asStateFlow()
@@ -101,7 +104,10 @@ class MeterRepository(
         val link = MeterLink(transport, scope, cache = treeCache)
         link.start()
 
-        val meter = Mooshimeter(link, scope, preferences)
+        // Read synchronously off a StateFlow: autoranging consults this on every sample, so it
+        // must not suspend on a DataStore read there.
+        val prefs = meterPreferences.state(discovered.address)
+        val meter = Mooshimeter(link, scope) { prefs.value }
         return when (val attach = meter.initialize()) {
             is TreeAttachResult.Failed -> {
                 link.stop()
@@ -110,6 +116,10 @@ class MeterRepository(
 
             is TreeAttachResult.Success -> {
                 val audio = MeterAudio(context, meter, scope)
+                // Keep the alerter following the preference for as long as the session lives.
+                scope.launch {
+                    globalPreferences.state.collect { audio.vibrateInsteadOfBeep = it.vibrationAlert }
+                }
                 val session = MeterSession(discovered.address, meter, audio, scope)
                 _sessions.value = _sessions.value + (discovered.address to session)
                 // The service keeps the link's heartbeat and the spoken readout alive once
