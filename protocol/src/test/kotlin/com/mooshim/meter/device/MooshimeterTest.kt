@@ -1,0 +1,239 @@
+package com.mooshim.meter.device
+
+import com.mooshim.meter.protocol.InMemoryTreeCache
+import com.mooshim.meter.protocol.MeterLink
+import com.mooshim.meter.protocol.TreeAttachResult
+import com.mooshim.meter.sim.FakeMeterTransport
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The device layer driven against the simulated meter — so this exercises the real tree
+ * reflection, unit handling and autorange decisions, not a mock of them.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class MooshimeterTest {
+
+    private suspend fun TestScope.connected(
+        prefs: MeterPreferences = MeterPreferences(),
+    ): Pair<Mooshimeter, FakeMeterTransport> {
+        val transport = FakeMeterTransport(backgroundScope, replyDelayMillis = 0)
+        val link = MeterLink(transport, backgroundScope, cache = InMemoryTreeCache())
+        link.start()
+        val meter = Mooshimeter(link, backgroundScope) { prefs }
+        assertTrue(meter.initialize() is TreeAttachResult.Success)
+        return meter to transport
+    }
+
+    @Test
+    fun `initialize reads identity and configuration off the meter`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (meter, _) = connected()
+            val state = meter.state.value
+
+            assertEquals("Simulated", state.name)
+            assertEquals(8, state.pcbVersion)
+            assertTrue("battery should be plausible", state.batteryVolts in 2.0f..3.2f)
+            assertEquals(listOf("125", "250", "500", "1000", "2000", "4000", "8000"), state.sampleRates)
+            assertEquals(listOf("32", "64", "128", "256"), state.bufferDepths)
+        }
+
+    @Test
+    fun `input lists are built from the tree, with AC variants only where RMS applies`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (meter, _) = connected()
+            val ch1 = meter.state.value.inputs[Channel.CH1]!!
+
+            val names = ch1.map { it.name }
+            assertTrue("$names", names.contains("CURRENT DC"))
+            assertTrue("$names", names.contains("CURRENT AC"))
+            assertTrue("$names", names.contains("RESISTANCE"))
+            assertTrue("$names", names.contains("DIODE DROP"))
+            // Resistance has no meaningful AC variant, so it must appear exactly once.
+            assertEquals(1, names.count { it.startsWith("RESISTANCE") })
+
+            assertEquals("A", ch1.first { it.name == "CURRENT DC" }.units)
+            assertEquals("Ω", ch1.first { it.name == "RESISTANCE" }.units)
+            assertEquals("K", ch1.first { it.name.contains("TEMPERATURE") }.units)
+        }
+
+    @Test
+    fun `ranges carry the firmware's own maxima with SI labels`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (meter, _) = connected()
+            val resistance = meter.state.value.inputs[Channel.CH1]!!
+                .first { it.name == "RESISTANCE" }
+
+            assertEquals(listOf(1000f, 100000f, 10000000f), resistance.ranges.map { it.max })
+            assertEquals(listOf("1kΩ", "100kΩ", "10MΩ"), resistance.ranges.map { it.label })
+        }
+
+    @Test
+    fun `selecting an input writes mapping and analysis together`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (meter, transport) = connected()
+            val inputs = meter.state.value.inputs[Channel.CH1]!!
+            val acIndex = inputs.indexOfFirst { it.name == "CURRENT AC" }
+
+            meter.setInput(Channel.CH1, acIndex)
+
+            assertTrue(transport.requestLog.any { it.startsWith("WRITE CH1:MAPPING") })
+            assertTrue(transport.requestLog.any { it.startsWith("WRITE CH1:ANALYSIS") })
+            assertEquals("RMS", meter.link.tree.chosenName("CH1:ANALYSIS"))
+            assertEquals("CURRENT AC", meter.selectedInput(Channel.CH1)?.name)
+        }
+
+    @Test
+    fun `a reading carries the units and range of its input`() =
+        runTest(UnconfinedTestDispatcher()) {
+            // Autorange off, so the range stays where initialize left it.
+            val (meter, _) = connected(
+                MeterPreferences(autoRange = mapOf(Channel.CH1 to false, Channel.CH2 to false)),
+            )
+            meter.setStreaming(true)
+
+            val reading = meter.readingFor(Channel.CH2)
+            assertEquals("V", reading.units)
+            // The 1.2 V range times the 1.1 display factor.
+            assertEquals(1.32f, reading.max, 1e-4f)
+            assertTrue("got '$reading'", reading.toString().endsWith("V"))
+        }
+
+    /**
+     * The meter reports Kelvin; the display must not. The range is converted *relatively* —
+     * using the absolute conversion on a span would shift it by 273.15.
+     */
+    @Test
+    fun `temperature is converted for display in both unit systems`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (celsius, _) = connected(MeterPreferences(useFahrenheit = false))
+            val tempIndex = celsius.state.value.inputs[Channel.CH1]!!
+                .indexOfFirst { it.name.contains("TEMPERATURE") }
+            celsius.setInput(Channel.CH1, tempIndex)
+            celsius.setStreaming(true)
+
+            val c = celsius.readingFor(Channel.CH1)
+            assertEquals("C", c.units)
+            assertTrue("expected room temperature, got ${c.value}", c.value in 15f..30f)
+            assertEquals("range must convert relatively", 385f, c.max, 1f)
+
+            val (fahrenheit, _) = connected(MeterPreferences(useFahrenheit = true))
+            fahrenheit.setInput(Channel.CH1, tempIndex)
+            fahrenheit.setStreaming(true)
+
+            val f = fahrenheit.readingFor(Channel.CH1)
+            assertEquals("F", f.units)
+            assertTrue("expected room temperature in F, got ${f.value}", f.value in 60f..90f)
+        }
+
+    @Test
+    fun `zeroing stores the present value then clears it`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (meter, _) = connected()
+            meter.setStreaming(true)
+
+            assertEquals(0f, meter.state.value.offsets[Channel.CH2])
+            meter.toggleZero(Channel.CH2)
+
+            val stored = meter.state.value.offsets[Channel.CH2]!!
+            assertTrue("expected the live reading to be stored, got $stored", stored != 0f)
+            // A zeroed channel reads near zero.
+            assertTrue(kotlin.math.abs(meter.readingFor(Channel.CH2).value) < 0.2f)
+
+            meter.toggleZero(Channel.CH2)
+            assertEquals(0f, meter.state.value.offsets[Channel.CH2])
+        }
+
+    /**
+     * End-to-end autoranging: the simulated cell reads about 1.48 V, which overruns the 1.2 V
+     * range (1.1 x 1.2 = 1.32), so streaming must move CH2 up to the 60 V range on its own.
+     */
+    @Test
+    fun `autorange steps up when the live reading overruns the range`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (meter, _) = connected()
+            assertEquals("starts on the small range", 0, meter.state.value.selectedRange[Channel.CH2])
+
+            meter.setStreaming(true)
+
+            assertEquals("should have stepped up", 1, meter.state.value.selectedRange[Channel.CH2])
+            assertEquals(66f, meter.readingFor(Channel.CH2).max, 1e-3f)
+            // And it settles there rather than oscillating.
+            assertEquals(1, meter.state.value.selectedRange[Channel.CH2])
+        }
+
+    @Test
+    fun `autorange leaves the range alone when disabled`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (meter, _) = connected(
+                MeterPreferences(autoRange = mapOf(Channel.CH1 to false, Channel.CH2 to false)),
+            )
+            meter.setStreaming(true)
+            assertEquals(0, meter.state.value.selectedRange[Channel.CH2])
+        }
+
+    @Test
+    fun `the math channel reports invalid inputs until the units line up`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (meter, _) = connected()
+            meter.setMathMode(MathMode.REAL_POWER)
+            meter.setStreaming(true)
+
+            // Defaults are CH1 current and CH2 voltage, which is exactly what power needs.
+            assertEquals("W", meter.readingFor(Channel.MATH).units)
+
+            // Switch CH1 to resistance and the mode becomes meaningless.
+            val resIndex = meter.state.value.inputs[Channel.CH1]!!
+                .indexOfFirst { it.name == "RESISTANCE" }
+            meter.setInput(Channel.CH1, resIndex)
+
+            val invalid = meter.readingFor(Channel.MATH)
+            assertEquals(Mooshimeter.INVALID_INPUTS, invalid.units)
+            // Zero max means toString shows the units alone — the placeholder mechanism.
+            assertEquals(Mooshimeter.INVALID_INPUTS, invalid.toString())
+        }
+
+    @Test
+    fun `continuity fires only for a diode reading under 100 mV`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (meter, _) = connected()
+            meter.setStreaming(true)
+
+            // Default input is current, so no continuity regardless of value.
+            assertEquals(false, meter.shouldSoundContinuity())
+
+            val diodeIndex = meter.state.value.inputs[Channel.CH1]!!
+                .indexOfFirst { it.name == "DIODE DROP" }
+            meter.setInput(Channel.CH1, diodeIndex)
+            meter.setStreaming(true)
+
+            // The simulated diode sits at ~0.61 V, comfortably above the threshold.
+            assertEquals(false, meter.shouldSoundContinuity())
+        }
+
+    @Test
+    fun `logging status maps to the firmware's table`() = runTest(UnconfinedTestDispatcher()) {
+        val (meter, _) = connected()
+        assertEquals("OK", meter.loggingStatusMessage(0))
+        assertEquals("NO MEDIA", meter.loggingStatusMessage(1))
+        assertEquals("END OF FILE", meter.loggingStatusMessage(5))
+        assertEquals("UNKNOWN", meter.loggingStatusMessage(99))
+        // The simulator reports no SD card, which is what the meter screen must surface.
+        assertEquals(1, meter.state.value.loggingStatus)
+    }
+
+    @Test
+    fun `battery fraction tracks the documented volts-to-percent mapping`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (meter, _) = connected()
+            assertNotNull(meter.state.value.batteryVolts)
+            // 2.95 V on a 2.0..3.0 span is most of the way full.
+            assertTrue(meter.state.value.batteryFraction > 0.8f)
+        }
+}

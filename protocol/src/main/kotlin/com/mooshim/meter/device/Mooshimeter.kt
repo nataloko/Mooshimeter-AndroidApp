@@ -1,0 +1,429 @@
+package com.mooshim.meter.device
+
+import com.mooshim.meter.model.Autorange
+import com.mooshim.meter.model.MeterReading
+import com.mooshim.meter.model.TemperatureUnits
+import com.mooshim.meter.model.Thermocouple
+import com.mooshim.meter.protocol.MeterLink
+import com.mooshim.meter.protocol.MeterLog
+import com.mooshim.meter.protocol.NodeValue
+import com.mooshim.meter.protocol.TreeAttachResult
+import com.mooshim.meter.protocol.asFloat
+import com.mooshim.meter.protocol.asInt
+import com.mooshim.meter.protocol.asString
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/** Everything the UI needs about one meter, in one snapshot. */
+data class MeterState(
+    val name: String = "",
+    val pcbVersion: Int = 0,
+    val batteryVolts: Float = 0f,
+    val readings: Map<Channel, MeterReading> = emptyMap(),
+    val inputs: Map<Channel, List<InputDescriptor>> = emptyMap(),
+    val selectedInput: Map<Channel, Int> = emptyMap(),
+    val ranges: Map<Channel, List<RangeDescriptor>> = emptyMap(),
+    val selectedRange: Map<Channel, Int> = emptyMap(),
+    val offsets: Map<Channel, Float> = emptyMap(),
+    val sampleRates: List<String> = emptyList(),
+    val sampleRateIndex: Int = 0,
+    val bufferDepths: List<String> = emptyList(),
+    val bufferDepthIndex: Int = 0,
+    val mathMode: MathMode = MathMode.REAL_POWER,
+    val streaming: Boolean = false,
+    val loggingOn: Boolean = false,
+    val loggingStatus: Int = 0,
+) {
+    /** Battery state of charge, 0..1. `(volts - 2.0) * 100`, clamped. */
+    val batteryFraction: Float get() = ((batteryVolts - 2.0f) * 100f / 100f).coerceIn(0f, 1f)
+
+    fun reading(channel: Channel): MeterReading = readings[channel] ?: MeterReading(0f)
+}
+
+/**
+ * Preference-driven behaviour the device layer needs, supplied by the app so :protocol stays
+ * free of DataStore.
+ */
+data class MeterPreferences(
+    val useFahrenheit: Boolean = false,
+    val autoRange: Map<Channel, Boolean> = mapOf(Channel.CH1 to true, Channel.CH2 to true),
+    val autoRate: Boolean = true,
+    val autoDepth: Boolean = true,
+)
+
+/**
+ * A connected Mooshimeter, driven through [MeterLink].
+ *
+ * Ported from `MooshimeterDevice` (legacy-app devices/MooshimeterDevice.java), minus the
+ * blocking-thread machinery and the legacy-firmware branch.
+ */
+class Mooshimeter(
+    val link: MeterLink,
+    private val scope: CoroutineScope,
+    private val preferences: () -> MeterPreferences = { MeterPreferences() },
+) {
+    private val _state = MutableStateFlow(MeterState())
+    val state: StateFlow<MeterState> = _state.asStateFlow()
+
+    /** Raw per-channel values as they arrive, for the graph, which must not miss samples. */
+    private val _samples = MutableStateFlow<Pair<Channel, MeterReading>?>(null)
+    val samples: StateFlow<Pair<Channel, MeterReading>?> = _samples.asStateFlow()
+
+    private var lastAutorangeAt = 0L
+
+    /** Connects the tree, reads initial state, and starts following the sample stream. */
+    suspend fun initialize(): TreeAttachResult {
+        val attach = link.attachTree()
+        if (attach is TreeAttachResult.Failed) return attach
+
+        link.readInitialState()
+        rebuildDescriptors()
+        refreshState()
+        observeUpdates()
+        return attach
+    }
+
+    private fun observeUpdates() {
+        scope.launch {
+            link.updates.collect { update ->
+                val node = link.tree.nodeByCode(update.code) ?: return@collect
+                when (node.path) {
+                    "CH1:VALUE" -> onSample(Channel.CH1)
+                    "CH2:VALUE" -> onSample(Channel.CH2)
+                    "BAT_V", "NAME", "LOG:ON", "LOG:STATUS" -> refreshState()
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    private suspend fun onSample(channel: Channel) {
+        val reading = readingFor(channel)
+        _samples.value = channel to reading
+        _state.value = _state.value.copy(
+            readings = _state.value.readings + (channel to reading) + (Channel.MATH to mathReading()),
+        )
+        // Autoranging runs from the CH2 stream behind a cooldown, as the Java did
+        // (DeviceActivity.java:579-589) — every sample would be far too chatty.
+        if (channel == Channel.CH2) maybeAutorange()
+    }
+
+    // ---- Readings ----
+
+    /** Converts a raw node value into a displayable reading, applying units and digits. */
+    fun readingFor(channel: Channel): MeterReading {
+        if (channel == Channel.MATH) return mathReading()
+
+        val input = selectedInput(channel) ?: return MeterReading(0f)
+        val raw = link.tree.value("${channel.name}:VALUE")?.asFloat ?: 0f
+        val offset = link.tree.value("${channel.name}:OFFSET")?.asFloat ?: 0f
+        val max = rangeMax(channel)
+        val enob = currentEnob(channel, input)
+        val digits = MeterReading.digitsForEnob(enob)
+
+        if (!input.isTemperature) {
+            return MeterReading(raw - offset, digits, max, input.units)
+        }
+
+        // Kelvin is converted for display. Absolute for the value, relative for the range —
+        // using the absolute conversion on a span would shift it by 273.15.
+        val fahrenheit = preferences().useFahrenheit
+        return MeterReading(
+            TemperatureUnits.convertAbsolute(raw - offset, fahrenheit),
+            digits,
+            TemperatureUnits.convertRelative(max, fahrenheit),
+            TemperatureUnits.label(fahrenheit),
+        )
+    }
+
+    /**
+     * The math channel.
+     *
+     * When the inputs cannot support the selected mode the result carries a zero max, which
+     * makes MeterReading render the units alone — that is the "INVALID INPUTS" placeholder.
+     */
+    private fun mathReading(): MeterReading {
+        val mode = _state.value.mathMode
+        val ch1 = readingFor(Channel.CH1)
+        val ch2 = readingFor(Channel.CH2)
+        if (!mathInputsValid(mode, ch1.units, ch2.units)) {
+            return MeterReading(0f, 0, 0f, INVALID_INPUTS)
+        }
+
+        return when (mode) {
+            MathMode.REAL_POWER -> {
+                val watts = link.tree.value("REAL_PWR")?.asFloat ?: 0f
+                val shape = MeterReading.multiply(ch1, ch2)
+                MeterReading(watts, shape.digits, shape.max, "W")
+            }
+
+            MathMode.APPARENT_POWER -> MeterReading.multiply(ch1, ch2)
+
+            MathMode.POWER_FACTOR -> {
+                val apparent = MeterReading.multiply(ch1, ch2)
+                val real = link.tree.value("REAL_PWR")?.asFloat ?: 0f
+                val pf = if (apparent.value != 0f) real / apparent.value else 0f
+                MeterReading(pf, apparent.digits, apparent.max, "")
+            }
+
+            MathMode.THERMOCOUPLE_K -> {
+                // CH1 reads the thermocouple voltage, CH2 the cold junction.
+                val fahrenheit = preferences().useFahrenheit
+                val junctionKelvin = link.tree.value("CH2:VALUE")?.asFloat ?: 0f
+                val degC = Thermocouple.K.voltsToDegC(ch1.value.toDouble()).toFloat() +
+                    TemperatureUnits.absKelvinToCelsius(junctionKelvin)
+                val display = if (fahrenheit) TemperatureUnits.absCelsiusToFahrenheit(degC) else degC
+                MeterReading(display, 4, if (fahrenheit) 1000f else 500f, TemperatureUnits.label(fahrenheit))
+            }
+        }
+    }
+
+    /** Ported from each MathInputDescriptor's meterSettingsAreValid (MooshimeterDevice.java:303-400). */
+    private fun mathInputsValid(mode: MathMode, ch1Units: String, ch2Units: String): Boolean =
+        when (mode) {
+            MathMode.REAL_POWER, MathMode.APPARENT_POWER -> ch1Units == "A" && ch2Units == "V"
+            MathMode.POWER_FACTOR -> (ch1Units == "A" || ch1Units == "V") && ch2Units == "V"
+            MathMode.THERMOCOUPLE_K -> ch1Units == "V" && (ch2Units == "C" || ch2Units == "F")
+        }
+
+    // ---- Configuration ----
+
+    suspend fun setInput(channel: Channel, index: Int) {
+        val input = _state.value.inputs[channel]?.getOrNull(index) ?: return
+        link.write("${channel.name}:MAPPING", NodeValue.IntVal(input.mappingIndex))
+        analysisIndex(channel, input.analysis)?.let {
+            link.write("${channel.name}:ANALYSIS", NodeValue.IntVal(it))
+        }
+        rebuildDescriptors()
+        refreshState()
+    }
+
+    suspend fun setRange(channel: Channel, index: Int) {
+        link.write("${channel.name}:RANGE_I", NodeValue.IntVal(index))
+        refreshState()
+    }
+
+    suspend fun setSampleRate(index: Int) {
+        link.write("SAMPLING:RATE", NodeValue.IntVal(index))
+        refreshState()
+    }
+
+    suspend fun setBufferDepth(index: Int) {
+        link.write("SAMPLING:DEPTH", NodeValue.IntVal(index))
+        refreshState()
+    }
+
+    fun setMathMode(mode: MathMode) {
+        _state.value = _state.value.copy(mathMode = mode)
+    }
+
+    /** Stores the present reading as the channel's zero, or clears it if one is already set. */
+    suspend fun toggleZero(channel: Channel) {
+        val current = link.tree.value("${channel.name}:OFFSET")?.asFloat ?: 0f
+        val next = if (current == 0f) link.tree.value("${channel.name}:VALUE")?.asFloat ?: 0f else 0f
+        link.write("${channel.name}:OFFSET", NodeValue.FloatVal(next))
+        refreshState()
+    }
+
+    suspend fun setStreaming(on: Boolean) {
+        link.write("SAMPLING:TRIGGER", NodeValue.IntVal(if (on) TRIGGER_STREAM else TRIGGER_PAUSE))
+        _state.value = _state.value.copy(streaming = on)
+    }
+
+    suspend fun setName(name: String) {
+        link.write("NAME", NodeValue.StringVal(name))
+        refreshState()
+    }
+
+    suspend fun setLogging(on: Boolean) {
+        link.write("LOG:ON", NodeValue.IntVal(if (on) 1 else 0))
+        refreshState()
+    }
+
+    /** Logging status text, from the table at MooshimeterDevice.java:781-788. */
+    fun loggingStatusMessage(status: Int): String = LOG_STATUS.getOrElse(status) { "UNKNOWN" }
+
+    // ---- Autorange ----
+
+    private suspend fun maybeAutorange() {
+        val now = System.currentTimeMillis()
+        if (now - lastAutorangeAt < AUTORANGE_COOLDOWN_MILLIS) return
+        lastAutorangeAt = now
+
+        val prefs = preferences()
+        for (channel in listOf(Channel.CH1, Channel.CH2)) {
+            if (prefs.autoRange[channel] != true) continue
+            val ranges = _state.value.ranges[channel]?.map { it.max } ?: continue
+            val index = link.tree.value("${channel.name}:RANGE_I")?.asInt ?: continue
+            val value = link.tree.value("${channel.name}:VALUE")?.asFloat ?: continue
+            val offset = link.tree.value("${channel.name}:OFFSET")?.asFloat ?: 0f
+
+            Autorange.decide(index, ranges, value, offset)?.let { setRange(channel, it) }
+        }
+
+        val rmsActive = listOf("CH1", "CH2").any { link.tree.chosenName("$it:ANALYSIS") == "RMS" }
+        val targets = Autorange.samplingTargets(rmsActive)
+
+        if (prefs.autoRate && link.tree.chosenName("SAMPLING:RATE") != targets.rateHz) {
+            indexOfChoice("SAMPLING:RATE", targets.rateHz)?.let { setSampleRate(it) }
+        }
+        if (prefs.autoDepth && link.tree.chosenName("SAMPLING:DEPTH") != targets.depthSamples) {
+            indexOfChoice("SAMPLING:DEPTH", targets.depthSamples)?.let { setBufferDepth(it) }
+        }
+    }
+
+    // ---- Tree reflection ----
+
+    /**
+     * Builds the input list by reading the tree rather than hardcoding it, so an input the
+     * firmware does not offer simply does not appear.
+     */
+    private fun rebuildDescriptors() {
+        val inputs = mutableMapOf<Channel, List<InputDescriptor>>()
+        for (channel in listOf(Channel.CH1, Channel.CH2)) {
+            val mapping = link.tree.node("${channel.name}:MAPPING") ?: continue
+            val descriptors = mutableListOf<InputDescriptor>()
+
+            mapping.children.forEachIndexed { index, node ->
+                val units = unitsFor(node.name)
+                val ranges = RangeLabels.rangesOf(node, units)
+                // AC variants exist only where the firmware offers an RMS analysis.
+                val analyses = if (node.name in AC_CAPABLE) listOf("MEAN", "RMS") else listOf("MEAN")
+                for (analysis in analyses) {
+                    descriptors += InputDescriptor(
+                        name = displayName(node.name, analysis),
+                        mappingIndex = index,
+                        mappingName = node.name,
+                        analysis = analysis,
+                        units = units,
+                        shared = node.name in SHARED_INPUTS,
+                        ranges = ranges,
+                    )
+                }
+            }
+            inputs[channel] = descriptors
+        }
+        _state.value = _state.value.copy(inputs = inputs)
+    }
+
+    private fun refreshState() {
+        val tree = link.tree
+        val ranges = mutableMapOf<Channel, List<RangeDescriptor>>()
+        val selectedInputs = mutableMapOf<Channel, Int>()
+        val selectedRanges = mutableMapOf<Channel, Int>()
+        val offsets = mutableMapOf<Channel, Float>()
+        val readings = mutableMapOf<Channel, MeterReading>()
+
+        for (channel in listOf(Channel.CH1, Channel.CH2)) {
+            selectedInputs[channel] = currentInputIndex(channel)
+            ranges[channel] = selectedInput(channel)?.ranges ?: emptyList()
+            selectedRanges[channel] = tree.value("${channel.name}:RANGE_I")?.asInt ?: 0
+            offsets[channel] = tree.value("${channel.name}:OFFSET")?.asFloat ?: 0f
+            readings[channel] = readingFor(channel)
+        }
+
+        _state.value = _state.value.copy(
+            name = tree.value("NAME")?.asString ?: _state.value.name,
+            pcbVersion = tree.value("PCB_VERSION")?.asInt ?: 0,
+            batteryVolts = tree.value("BAT_V")?.asFloat ?: 0f,
+            ranges = ranges,
+            selectedInput = selectedInputs,
+            selectedRange = selectedRanges,
+            offsets = offsets,
+            readings = readings + (Channel.MATH to mathReading()),
+            sampleRates = childNames("SAMPLING:RATE"),
+            sampleRateIndex = tree.value("SAMPLING:RATE")?.asInt ?: 0,
+            bufferDepths = childNames("SAMPLING:DEPTH"),
+            bufferDepthIndex = tree.value("SAMPLING:DEPTH")?.asInt ?: 0,
+            loggingOn = (tree.value("LOG:ON")?.asInt ?: 0) != 0,
+            loggingStatus = tree.value("LOG:STATUS")?.asInt ?: 0,
+        )
+    }
+
+    fun selectedInput(channel: Channel): InputDescriptor? =
+        _state.value.inputs[channel]?.getOrNull(currentInputIndex(channel))
+
+    private fun currentInputIndex(channel: Channel): Int {
+        val mappingIndex = link.tree.value("${channel.name}:MAPPING")?.asInt ?: 0
+        val analysis = link.tree.chosenName("${channel.name}:ANALYSIS") ?: "MEAN"
+        val list = _state.value.inputs[channel] ?: return 0
+        val match = list.indexOfFirst { it.mappingIndex == mappingIndex && it.analysis == analysis }
+        return if (match >= 0) match else list.indexOfFirst { it.mappingIndex == mappingIndex }.coerceAtLeast(0)
+    }
+
+    private fun rangeMax(channel: Channel): Float {
+        val ranges = selectedInput(channel)?.ranges ?: return 0f
+        val index = link.tree.value("${channel.name}:RANGE_I")?.asInt ?: 0
+        val max = ranges.getOrNull(index)?.max ?: return 0f
+        return Autorange.UPPER_FACTOR * max
+    }
+
+    private fun currentEnob(channel: Channel, input: InputDescriptor): Float = Enob.forChannel(
+        sampleRateIndex = link.tree.value("SAMPLING:RATE")?.asInt ?: 0,
+        bufferDepth = link.tree.chosenName("SAMPLING:DEPTH")?.toIntOrNull() ?: 1,
+        pcbVersion = link.tree.value("PCB_VERSION")?.asInt ?: 0,
+        channel = channel,
+        inputMappingName = input.mappingName,
+    )
+
+    private fun childNames(path: String): List<String> =
+        link.tree.node(path)?.children?.map { it.name } ?: emptyList()
+
+    private fun indexOfChoice(path: String, name: String): Int? =
+        link.tree.node(path)?.children?.indexOfFirst { it.name == name }?.takeIf { it >= 0 }
+
+    private fun analysisIndex(channel: Channel, analysis: String): Int? =
+        indexOfChoice("${channel.name}:ANALYSIS", analysis)
+
+    private fun unitsFor(mappingName: String): String = when (mappingName) {
+        "CURRENT" -> "A"
+        "VOLTAGE", "AUX_V", "DIODE" -> "V"
+        "TEMP" -> "K"
+        "RESISTANCE" -> OHM
+        else -> ""
+    }
+
+    private fun displayName(mappingName: String, analysis: String): String {
+        val base = when (mappingName) {
+            "CURRENT" -> "CURRENT"
+            "VOLTAGE" -> "VOLTAGE"
+            "AUX_V" -> "AUX VOLTAGE"
+            "TEMP" -> "INTERNAL TEMPERATURE"
+            "RESISTANCE" -> "RESISTANCE"
+            "DIODE" -> "DIODE DROP"
+            else -> mappingName
+        }
+        return if (mappingName in AC_CAPABLE) "$base ${if (analysis == "RMS") "AC" else "DC"}" else base
+    }
+
+    /**
+     * Continuity buzzer trigger: a diode reading under 100 mV.
+     * `MooshimeterDevice.java:263-272`.
+     */
+    fun shouldSoundContinuity(): Boolean = listOf(Channel.CH1, Channel.CH2).any { channel ->
+        val input = selectedInput(channel) ?: return@any false
+        if (input.mappingName != "DIODE") return@any false
+        abs(link.tree.value("${channel.name}:VALUE")?.asFloat ?: 1f) < CONTINUITY_THRESHOLD_VOLTS
+    }
+
+    companion object {
+        const val OHM = "Ω"
+        const val INVALID_INPUTS = "INVALID INPUTS"
+        const val CONTINUITY_THRESHOLD_VOLTS = 0.1f
+
+        private const val TRIGGER_PAUSE = 0
+        private const val TRIGGER_STREAM = 2
+        private const val AUTORANGE_COOLDOWN_MILLIS = 500L
+
+        private val AC_CAPABLE = setOf("CURRENT", "VOLTAGE", "AUX_V")
+        private val SHARED_INPUTS = setOf("AUX_V", "RESISTANCE", "DIODE")
+
+        private val LOG_STATUS = listOf(
+            "OK", "NO MEDIA", "MOUNT FAIL", "INSUFFICIENT SPACE", "WRITE ERROR", "END OF FILE",
+        )
+    }
+}

@@ -271,7 +271,10 @@ class MeterLink(
         val INITIAL_READS = listOf(
             "PCB_VERSION", "NAME", "BAT_V",
             "SAMPLING:RATE", "SAMPLING:DEPTH", "SAMPLING:TRIGGER",
-            "LOG:ON", "LOG:INTERVAL",
+            // LOG:STATUS is not in the v1.0.55 sequence but the meter screen needs it to
+            // disable the log button and show why. It is a plain status read with no side
+            // effects, unlike LOG:POLLDIR and LOG:STREAM:*, which this list deliberately omits.
+            "LOG:ON", "LOG:INTERVAL", "LOG:STATUS",
             "CH1:MAPPING", "CH1:RANGE_I", "CH1:VALUE", "CH1:OFFSET", "CH1:ANALYSIS",
             "CH2:MAPPING", "CH2:RANGE_I", "CH2:VALUE", "CH2:OFFSET", "CH2:ANALYSIS",
             "SHARED",
