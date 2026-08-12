@@ -316,7 +316,10 @@ class FakeMeterTransport(
         set("SAMPLING:TRIGGER", NodeValue.IntVal(TRIGGER_OFF))
         set("LOG:ON", NodeValue.IntVal(0))
         set("LOG:INTERVAL", NodeValue.IntVal(1))
-        set("LOG:STATUS", NodeValue.IntVal(LOG_STATUS_NO_MEDIA))
+        // The simulated meter has a card with files on it, so it must not claim otherwise —
+        // reporting NO MEDIA while listing two logs would be an incoherent state to develop
+        // against, and it left the recording controls permanently disabled.
+        set("LOG:STATUS", NodeValue.IntVal(LOG_STATUS_OK))
 
         for (channel in listOf("CH1", "CH2")) {
             set("$channel:MAPPING", NodeValue.IntVal(0))
@@ -356,8 +359,8 @@ class FakeMeterTransport(
         const val TRIGGER_SINGLE = 1
         const val TRIGGER_CONTINUOUS = 2
 
-        /** LOG:STATUS index for "no SD card", from MooshimeterDevice.java:781-788. */
-        const val LOG_STATUS_NO_MEDIA = 1
+        /** LOG:STATUS indices, from the message table at MooshimeterDevice.java:781-788. */
+        const val LOG_STATUS_OK = 0
 
         const val SAMPLE_PERIOD_MILLIS = 100L
         const val WAVE_PERIOD_SECONDS = 12.0

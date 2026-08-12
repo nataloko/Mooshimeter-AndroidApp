@@ -236,8 +236,21 @@ class MooshimeterTest {
         assertEquals("NO MEDIA", meter.loggingStatusMessage(1))
         assertEquals("END OF FILE", meter.loggingStatusMessage(5))
         assertEquals("UNKNOWN", meter.loggingStatusMessage(99))
-        // The simulator reports no SD card, which is what the meter screen must surface.
-        assertEquals(1, meter.state.value.loggingStatus)
+        // The simulator models a card with files on it, so it reports OK. Any non-zero status
+        // is what the logging controls surface in place of a switch that would do nothing.
+        assertEquals(0, meter.state.value.loggingStatus)
+    }
+
+    @Test
+    fun `the logging interval is stored in whole seconds`() = runTest(UnconfinedTestDispatcher()) {
+        val (meter, _) = connected()
+        meter.setLoggingIntervalSeconds(15)
+        assertEquals(15, meter.state.value.loggingIntervalSeconds)
+
+        // Below a second is not representable on the wire; the Java's millisecond API divided
+        // by 1000 and silently recorded zero (MooshimeterDevice.java:792).
+        meter.setLoggingIntervalSeconds(0)
+        assertEquals(1, meter.state.value.loggingIntervalSeconds)
     }
 
     @Test

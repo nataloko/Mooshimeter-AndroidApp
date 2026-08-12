@@ -41,6 +41,8 @@ data class MeterState(
     val streaming: Boolean = false,
     val loggingOn: Boolean = false,
     val loggingStatus: Int = 0,
+    /** Seconds between logged samples, as the meter stores it. */
+    val loggingIntervalSeconds: Int = 1,
 ) {
     /** Battery state of charge, 0..1. `(volts - 2.0) * 100`, clamped. */
     val batteryFraction: Float get() = ((batteryVolts - 2.0f) * 100f / 100f).coerceIn(0f, 1f)
@@ -108,7 +110,7 @@ class Mooshimeter(
                 when (node.path) {
                     "CH1:VALUE" -> onSample(Channel.CH1)
                     "CH2:VALUE" -> onSample(Channel.CH2)
-                    "BAT_V", "NAME", "LOG:ON", "LOG:STATUS" -> refreshState()
+                    "BAT_V", "NAME", "LOG:ON", "LOG:STATUS", "LOG:INTERVAL" -> refreshState()
                     else -> Unit
                 }
             }
@@ -258,6 +260,19 @@ class Mooshimeter(
         refreshState()
     }
 
+    /**
+     * Seconds between logged samples.
+     *
+     * The node is in whole seconds on the wire; the Java's API took milliseconds and divided by
+     * 1000 on the way in and multiplied on the way out (MooshimeterDevice.java:792-798), which
+     * silently rounded anything under a second to zero. This exposes seconds, since that is
+     * what the meter actually stores.
+     */
+    suspend fun setLoggingIntervalSeconds(seconds: Int) {
+        link.write("LOG:INTERVAL", NodeValue.IntVal(seconds.coerceAtLeast(1)))
+        refreshState()
+    }
+
     /** Logging status text, from the table at MooshimeterDevice.java:781-788. */
     fun loggingStatusMessage(status: Int): String = LOG_STATUS.getOrElse(status) { "UNKNOWN" }
 
@@ -355,6 +370,7 @@ class Mooshimeter(
             bufferDepthIndex = tree.value("SAMPLING:DEPTH")?.asInt ?: 0,
             loggingOn = (tree.value("LOG:ON")?.asInt ?: 0) != 0,
             loggingStatus = tree.value("LOG:STATUS")?.asInt ?: 0,
+            loggingIntervalSeconds = tree.value("LOG:INTERVAL")?.asInt ?: 1,
         )
     }
 

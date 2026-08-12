@@ -29,6 +29,10 @@ data class LogsUiState(
     val downloadingIndex: Int? = null,
     val progress: Float = 0f,
     val message: String? = null,
+    val loggingOn: Boolean = false,
+    val loggingStatus: Int = 0,
+    val loggingStatusText: String = "",
+    val intervalSeconds: Int = 1,
 )
 
 /**
@@ -76,8 +80,28 @@ class LogsViewModel(
                     if (download?.finished == true) rebuild()
                 }
             }
+            viewModelScope.launch {
+                live.meter.state.collect { meter ->
+                    _state.value = _state.value.copy(
+                        loggingOn = meter.loggingOn,
+                        loggingStatus = meter.loggingStatus,
+                        loggingStatusText = live.meter.loggingStatusMessage(meter.loggingStatus),
+                        intervalSeconds = meter.loggingIntervalSeconds,
+                    )
+                }
+            }
             if (live.logs.downloadSupported) poll()
         }
+    }
+
+    fun setLogging(on: Boolean) {
+        val live = session ?: return
+        viewModelScope.launch { live.meter.setLogging(on) }
+    }
+
+    fun setInterval(seconds: Int) {
+        val live = session ?: return
+        viewModelScope.launch { live.meter.setLoggingIntervalSeconds(seconds) }
     }
 
     /**

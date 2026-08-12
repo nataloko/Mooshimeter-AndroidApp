@@ -17,6 +17,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -76,6 +77,15 @@ fun LogsScreen(
                 return@Column
             }
 
+            RecordingCard(
+                on = state.loggingOn,
+                canLog = state.loggingStatus == 0,
+                statusText = state.loggingStatusText,
+                intervalSeconds = state.intervalSeconds,
+                onToggle = viewModel::setLogging,
+                onInterval = viewModel::setInterval,
+            )
+
             state.message?.let {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -123,6 +133,76 @@ fun LogsScreen(
             }
         }
     }
+}
+
+/**
+ * Recording controls.
+ *
+ * They live here rather than on the meter screen because interval and files are one subject:
+ * the interval is what decides how fast the card fills, and it is only ever interesting next to
+ * what is already on it.
+ */
+@Composable
+private fun RecordingCard(
+    on: Boolean,
+    canLog: Boolean,
+    statusText: String,
+    intervalSeconds: Int,
+    onToggle: (Boolean) -> Unit,
+    onInterval: (Int) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Record to the meter's card", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        // The meter says why it cannot log; repeat that rather than a dead switch.
+                        if (canLog) "One sample every ${describeInterval(intervalSeconds)}"
+                        else statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = on, onCheckedChange = onToggle, enabled = canLog)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (choice in INTERVAL_CHOICES) {
+                    val selected = choice == intervalSeconds
+                    TextButton(
+                        onClick = { onInterval(choice) },
+                        enabled = canLog && !selected,
+                    ) {
+                        Text(
+                            describeInterval(choice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val INTERVAL_CHOICES = listOf(1, 5, 15, 60, 300)
+
+private fun describeInterval(seconds: Int): String = when {
+    seconds >= 3600 -> "${seconds / 3600} h"
+    seconds >= 60 -> "${seconds / 60} min"
+    else -> "$seconds s"
 }
 
 @Composable
