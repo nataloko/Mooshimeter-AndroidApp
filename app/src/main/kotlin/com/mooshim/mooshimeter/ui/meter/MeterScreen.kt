@@ -1,0 +1,299 @@
+package com.mooshim.mooshimeter.ui.meter
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mooshim.meter.device.Channel
+import com.mooshim.meter.device.MathMode
+import com.mooshim.meter.device.MeterState
+import com.mooshim.mooshimeter.ui.KeepScreenOn
+import com.mooshim.mooshimeter.ui.theme.Channel1Color
+import com.mooshim.mooshimeter.ui.theme.Channel2Color
+
+/**
+ * The meter screen.
+ *
+ * Reproduces the proportions of the old `activity_meter.xml`: per channel a row of
+ * [input | range], a large value readout, then [ZERO | SOUND]; below that the math row, the
+ * rate and depth row, and the logging and graph row.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MeterScreen(
+    viewModel: MeterViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val disconnected by viewModel.disconnected.collectAsStateWithLifecycle()
+
+    if (disconnected) {
+        DisconnectedNotice(onBack, modifier)
+        return
+    }
+
+    KeepScreenOn()
+
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(state.name.ifEmpty { "Mooshimeter" })
+                        Text(
+                            "  %.2fV".format(state.batteryVolts),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                },
+            )
+        },
+    ) { insets ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(insets)
+                .padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            ChannelBlock(Channel.CH1, Channel1Color, state, viewModel, Modifier.weight(1f))
+            HorizontalDivider()
+            ChannelBlock(Channel.CH2, Channel2Color, state, viewModel, Modifier.weight(1f))
+            HorizontalDivider()
+            MathRow(state, viewModel)
+            SamplingRow(state, viewModel)
+            LoggingRow(state, viewModel)
+        }
+    }
+}
+
+@Composable
+private fun ChannelBlock(
+    channel: Channel,
+    color: Color,
+    state: MeterState,
+    viewModel: MeterViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val inputs = state.inputs[channel].orEmpty()
+    val ranges = state.ranges[channel].orEmpty()
+    val selectedInput = state.selectedInput[channel] ?: 0
+    val selectedRange = state.selectedRange[channel] ?: 0
+    val offset = state.offsets[channel] ?: 0f
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            MenuButton(
+                label = inputs.getOrNull(selectedInput)?.name ?: "—",
+                options = inputs.map { it.name },
+                onSelect = { viewModel.setInput(channel, it) },
+                modifier = Modifier.weight(2f),
+            )
+            MenuButton(
+                label = ranges.getOrNull(selectedRange)?.label ?: "—",
+                options = ranges.map { it.label },
+                onSelect = { viewModel.setRange(channel, it) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        // The reading. Monospace so digits do not shift as the value changes, and the leading
+        // space MeterReading emits for non-negative values keeps the sign column steady.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = state.reading(channel).toString(),
+                color = color,
+                fontSize = 44.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Button(
+                onClick = { viewModel.toggleZero(channel) },
+                modifier = Modifier.weight(1f),
+                colors = if (offset != 0f) {
+                    ButtonDefaults.buttonColors()
+                } else {
+                    ButtonDefaults.filledTonalButtonColors()
+                },
+            ) {
+                Text(if (offset != 0f) "ZEROED" else "ZERO", maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MathRow(state: MeterState, viewModel: MeterViewModel) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            state.reading(Channel.MATH).toString(),
+            modifier = Modifier.weight(1f),
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+        )
+        MenuButton(
+            label = state.mathMode.displayName,
+            options = MathMode.entries.map { it.displayName },
+            onSelect = { viewModel.setMathMode(MathMode.entries[it]) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun SamplingRow(state: MeterState, viewModel: MeterViewModel) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        MenuButton(
+            label = "${state.sampleRates.getOrNull(state.sampleRateIndex) ?: "—"} Hz",
+            options = state.sampleRates.map { "$it Hz" },
+            onSelect = { viewModel.setSampleRate(it) },
+            modifier = Modifier.weight(1f),
+        )
+        MenuButton(
+            label = "${state.bufferDepths.getOrNull(state.bufferDepthIndex) ?: "—"} smpl",
+            options = state.bufferDepths.map { "$it smpl" },
+            onSelect = { viewModel.setBufferDepth(it) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun LoggingRow(state: MeterState, viewModel: MeterViewModel) {
+    // The meter reports why logging is unavailable; surface that instead of a dead button.
+    val loggable = state.loggingStatus == 0
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Button(
+            onClick = { viewModel.setLogging(!state.loggingOn) },
+            enabled = loggable,
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                if (loggable) {
+                    "Logging: ${if (state.loggingOn) "ON" else "OFF"}"
+                } else {
+                    viewModel.loggingStatusMessage(state.loggingStatus)
+                },
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** A button that opens a menu of choices, replacing the old app's PopupMenu. */
+@Composable
+private fun MenuButton(
+    label: String,
+    options: List<String>,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier) {
+        Button(
+            onClick = { expanded = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            enabled = options.isNotEmpty(),
+            colors = ButtonDefaults.filledTonalButtonColors(),
+            shape = RoundedCornerShape(8.dp),
+        ) {
+            Text(label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEachIndexed { index, option ->
+                DropdownMenuItem(
+                    text = { Text(option) },
+                    onClick = {
+                        expanded = false
+                        onSelect(index)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisconnectedNotice(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .clip(RoundedCornerShape(0.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Honest about what happened, rather than the old app's null-check-and-go-back.
+            Text("Meter disconnected", style = MaterialTheme.typography.titleMedium)
+            Button(onClick = onBack, modifier = Modifier.padding(top = 12.dp)) {
+                Text("Back to scan")
+            }
+        }
+    }
+}

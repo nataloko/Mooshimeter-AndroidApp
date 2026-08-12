@@ -4,38 +4,88 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.mooshim.mooshimeter.MooshimeterApplication
+import com.mooshim.mooshimeter.device.MeterRepository
+import com.mooshim.mooshimeter.ui.meter.MeterScreen
+import com.mooshim.mooshimeter.ui.meter.MeterViewModel
+import com.mooshim.mooshimeter.ui.scan.ScanScreen
+import com.mooshim.mooshimeter.ui.scan.ScanViewModel
 import com.mooshim.mooshimeter.ui.theme.MooshimeterTheme
 
 class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+
+        val repository = (application as MooshimeterApplication).repository
+
         setContent {
             MooshimeterTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { insets ->
-                    Placeholder(Modifier.padding(insets))
-                }
+                MooshimeterNavHost(repository)
             }
         }
     }
 }
 
+private object Routes {
+    const val SCAN = "scan"
+    const val METER = "meter/{address}"
+
+    fun meter(address: String) = "meter/$address"
+}
+
 @Composable
-private fun Placeholder(modifier: Modifier = Modifier) {
-    Column(modifier = modifier.padding(16.dp)) {
-        Text("Mooshimeter", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "Skeleton only — the scan screen arrives at M2.",
-            style = MaterialTheme.typography.bodyMedium,
-        )
+private fun MooshimeterNavHost(repository: MeterRepository) {
+    val navController = rememberNavController()
+
+    NavHost(navController = navController, startDestination = Routes.SCAN) {
+        composable(Routes.SCAN) {
+            val application = androidx.compose.ui.platform.LocalContext.current
+                .applicationContext as MooshimeterApplication
+            val viewModel: ScanViewModel = viewModel(
+                factory = factoryFor { ScanViewModel(application, repository) },
+            )
+            ScanScreen(
+                viewModel = viewModel,
+                onMeterOpened = { address -> navController.navigate(Routes.meter(address)) },
+                modifier = Modifier,
+            )
+        }
+
+        composable(
+            Routes.METER,
+            arguments = listOf(navArgument("address") { type = NavType.StringType }),
+        ) { entry ->
+            // The session is resolved from the repository by address, so this survives
+            // rotation and back-stack changes without any special handling.
+            val address = entry.arguments?.getString("address").orEmpty()
+            val viewModel: MeterViewModel = viewModel(
+                key = address,
+                factory = factoryFor { MeterViewModel(address, repository) },
+            )
+            MeterScreen(
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
+            )
+        }
     }
+}
+
+/** Minimal ViewModel factory; the app has too few dependencies to warrant a DI framework. */
+private inline fun <reified T : ViewModel> factoryFor(
+    crossinline create: () -> T,
+): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <VM : ViewModel> create(modelClass: Class<VM>): VM = create() as VM
 }

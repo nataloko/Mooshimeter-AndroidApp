@@ -1,0 +1,59 @@
+package com.mooshim.mooshimeter.ui.meter
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mooshim.meter.device.Channel
+import com.mooshim.meter.device.MathMode
+import com.mooshim.meter.device.MeterState
+import com.mooshim.mooshimeter.device.MeterRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * Resolves its session from the repository by address, so rotation and back-stack navigation
+ * never disturb the connection.
+ */
+class MeterViewModel(
+    private val address: String,
+    private val repository: MeterRepository,
+) : ViewModel() {
+
+    private val session = repository.session(address)
+
+    private val _disconnected = MutableStateFlow(session == null)
+    val disconnected: StateFlow<Boolean> = _disconnected.asStateFlow()
+
+    val state: StateFlow<MeterState> =
+        session?.meter?.state ?: MutableStateFlow(MeterState()).asStateFlow()
+
+    init {
+        // Start streaming as soon as the screen appears; the old app did the same on resume.
+        session?.let { s -> viewModelScope.launch { s.meter.setStreaming(true) } }
+    }
+
+    fun setInput(channel: Channel, index: Int) = withMeter { it.setInput(channel, index) }
+    fun setRange(channel: Channel, index: Int) = withMeter { it.setRange(channel, index) }
+    fun setSampleRate(index: Int) = withMeter { it.setSampleRate(index) }
+    fun setBufferDepth(index: Int) = withMeter { it.setBufferDepth(index) }
+    fun toggleZero(channel: Channel) = withMeter { it.toggleZero(channel) }
+    fun setLogging(on: Boolean) = withMeter { it.setLogging(on) }
+
+    fun setMathMode(mode: MathMode) {
+        session?.meter?.setMathMode(mode)
+    }
+
+    fun loggingStatusMessage(status: Int): String =
+        session?.meter?.loggingStatusMessage(status) ?: ""
+
+    fun disconnect() {
+        repository.disconnect(address)
+        _disconnected.value = true
+    }
+
+    private fun withMeter(block: suspend (com.mooshim.meter.device.Mooshimeter) -> Unit) {
+        val meter = session?.meter ?: return
+        viewModelScope.launch { block(meter) }
+    }
+}
