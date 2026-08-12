@@ -284,9 +284,11 @@ private fun LoggingRow(
             enabled = loggable,
             modifier = Modifier.weight(1f),
         ) {
+            // "LOG:", not "Logging:" — this row carries three buttons, and the longer word is
+            // clipped at a third of the width on a phone.
             Text(
                 if (loggable) {
-                    "Logging: ${if (state.loggingOn) "ON" else "OFF"}"
+                    "LOG: ${if (state.loggingOn) "ON" else "OFF"}"
                 } else {
                     viewModel.loggingStatusMessage(state.loggingStatus)
                 },
