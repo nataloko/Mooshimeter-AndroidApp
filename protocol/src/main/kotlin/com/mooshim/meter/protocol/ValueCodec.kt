@@ -50,10 +50,34 @@ object ValueCodec {
         return byteArrayOf(code.toByte())
     }
 
+    /**
+     * A notification travelling meter to phone: `[code][value...]`, no write flag.
+     *
+     * Note this does *not* append the trailing NUL that [encodeWrite] adds to strings. The
+     * decoder consumes exactly the declared length, so a meter that sent the extra byte would
+     * desync the stream — the asymmetry only exists in the phone-to-meter direction.
+     *
+     * Used by the simulator. Notifications are longer than one packet for strings and blobs,
+     * so the caller is responsible for chunking.
+     */
+    fun encodeNotification(code: Int, type: NodeType, value: NodeValue): ByteArray {
+        requireValidCode(code)
+        val body = encodeValue(type, value, appendStringNul = false)
+        return ByteArray(1 + body.size).also {
+            it[0] = code.toByte()
+            body.copyInto(it, 1)
+        }
+    }
+
     /** A write is `[code or 0x80][value...]`, little-endian. `ConfigTree.java:187-231`. */
     fun encodeWrite(code: Int, type: NodeType, value: NodeValue): ByteArray {
         requireValidCode(code)
-        val body = encodeValue(type, value)
+        require(type != NodeType.VAL_BIN) {
+            // The Java logged "Not implemented yet" and sent nothing; a blob would not fit a
+            // 19-byte payload anyway, and there is no multi-packet write in this protocol.
+            "Writing VAL_BIN is not supported by this protocol"
+        }
+        val body = encodeValue(type, value, appendStringNul = STR_WRITE_APPENDS_TRAILING_NUL)
         val out = ByteArray(1 + body.size)
         out[0] = (code or WRITE_FLAG).toByte()
         body.copyInto(out, 1)
@@ -66,7 +90,11 @@ object ValueCodec {
         return out
     }
 
-    private fun encodeValue(type: NodeType, value: NodeValue): ByteArray = when (type) {
+    private fun encodeValue(
+        type: NodeType,
+        value: NodeValue,
+        appendStringNul: Boolean,
+    ): ByteArray = when (type) {
         NodeType.PLAIN, NodeType.LINK ->
             throw IllegalArgumentException("$type takes no payload")
 
@@ -95,18 +123,28 @@ object ValueCodec {
             val s = (value as? NodeValue.StringVal)?.value
                 ?: throw IllegalArgumentException("$type needs a StringVal, got $value")
             val body = s.toByteArray(CHARSET)
-            val extra = if (STR_WRITE_APPENDS_TRAILING_NUL) 1 else 0
+            val extra = if (appendStringNul) 1 else 0
             ByteArray(2 + body.size + extra).also { out ->
                 val b = buffer(out)
                 b.putShort(body.size.toShort())
                 b.put(body)
                 // The length prefix deliberately does not count this byte. See the constant.
-                if (STR_WRITE_APPENDS_TRAILING_NUL) b.put(0)
+                if (appendStringNul) b.put(0)
             }
         }
 
-        NodeType.VAL_BIN ->
-            throw IllegalArgumentException("Writing VAL_BIN is not implemented in this protocol")
+        NodeType.VAL_BIN -> {
+            // The phone never writes a blob — ConfigTree.java logged "Not implemented yet" and
+            // sent nothing. The meter does send them (ADMIN:TREE, LOG:STREAM:DATA), so the
+            // notification direction has to encode them.
+            val body = (value as? NodeValue.BytesVal)?.value
+                ?: throw IllegalArgumentException("$type needs a BytesVal, got $value")
+            ByteArray(2 + body.size).also { out ->
+                val b = buffer(out)
+                b.putShort(body.size.toShort())
+                b.put(body)
+            }
+        }
     }
 
     /**
