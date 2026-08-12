@@ -27,6 +27,7 @@ class MooshimeterApplication : Application() {
     val repository: MeterRepository by lazy {
         MeterRepository(
             context = this,
+            appScope = appScope,
             globalPreferences = globalPreferences,
             meterPreferences = MeterPreferencesStore(this, appScope, globalPreferences),
         )

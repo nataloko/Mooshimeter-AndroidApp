@@ -1,12 +1,17 @@
 package com.mooshim.mooshimeter.device
 
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import com.mooshim.meter.device.Mooshimeter
+import com.mooshim.mooshimeter.ble.GattConnection
+import com.mooshim.mooshimeter.ble.GattTransport
 import com.mooshim.mooshimeter.prefs.GlobalPreferences
 import com.mooshim.mooshimeter.prefs.MeterPreferencesStore
 import com.mooshim.mooshimeter.service.MeterConnectionService
 import com.mooshim.meter.protocol.InMemoryTreeCache
 import com.mooshim.meter.protocol.MeterLink
+import com.mooshim.meter.protocol.MeterLog
 import com.mooshim.meter.protocol.TreeAttachResult
 import com.mooshim.meter.protocol.TreeCache
 import com.mooshim.meter.sim.FakeMeterTransport
@@ -18,6 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -55,10 +61,13 @@ class MeterSession(
     val audio: MeterAudio,
     val simulated: Boolean,
     private val scope: CoroutineScope,
+    /** Releases whatever carries the link. A no-op for the simulator; closes GATT for a meter. */
+    private val onClose: () -> Unit = {},
 ) {
     fun close() {
         audio.release()
         meter.link.stop()
+        onClose()
         scope.cancel()
     }
 }
@@ -75,6 +84,8 @@ class MeterSession(
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeterRepository(
     private val context: Context,
+    /** Outlives any one session, so it can tear a session down from outside its own scope. */
+    private val appScope: CoroutineScope,
     private val treeCache: TreeCache = InMemoryTreeCache(),
     val globalPreferences: GlobalPreferences,
     val meterPreferences: MeterPreferencesStore,
@@ -100,12 +111,25 @@ class MeterRepository(
             SupervisorJob() + Dispatchers.Default.limitedParallelism(1),
         )
 
+        var connection: GattConnection? = null
         val transport = when {
             discovered.simulated -> FakeMeterTransport(scope)
-            else -> return ConnectResult.Failed(
-                "Real Bluetooth connections are not wired up yet; that is milestone M3 and " +
-                    "needs a meter to verify against.",
-            )
+            else -> {
+                val device = remoteDevice(discovered.address)
+                    ?: return failed(scope, "Bluetooth is not available on this device")
+                val opened = GattConnection(context, device)
+                val failure = try {
+                    opened.connect()
+                } catch (e: SecurityException) {
+                    "Connecting needs the Bluetooth permission"
+                }
+                if (failure != null) {
+                    opened.close()
+                    return failed(scope, failure)
+                }
+                connection = opened
+                GattTransport(opened)
+            }
         }
 
         val link = MeterLink(transport, scope, cache = treeCache)
@@ -118,7 +142,8 @@ class MeterRepository(
         return when (val attach = meter.initialize()) {
             is TreeAttachResult.Failed -> {
                 link.stop()
-                ConnectResult.Failed(attach.reason)
+                connection?.close()
+                failed(scope, attach.reason)
             }
 
             is TreeAttachResult.Success -> {
@@ -127,15 +152,53 @@ class MeterRepository(
                 scope.launch {
                     globalPreferences.state.collect { audio.vibrateInsteadOfBeep = it.vibrationAlert }
                 }
-                val session =
-                    MeterSession(discovered.address, meter, audio, discovered.simulated, scope)
+                val session = MeterSession(
+                    address = discovered.address,
+                    meter = meter,
+                    audio = audio,
+                    simulated = discovered.simulated,
+                    scope = scope,
+                    onClose = { connection?.close() },
+                )
                 _sessions.value = _sessions.value + (discovered.address to session)
+                // A meter that goes out of range or is switched off must not leave a session
+                // behind that every screen still believes in. The Java had no equivalent, which
+                // is part of why DeviceActivity was so defensive about nulls.
+                connection?.let { live -> watchForLinkLoss(live, discovered.address, scope) }
                 // Only for a real meter. The connectedDevice service type requires a granted
                 // Bluetooth permission, and the simulator legitimately has none — starting it
                 // there is a SecurityException that kills the app.
                 if (!discovered.simulated) MeterConnectionService.start(context)
                 ConnectResult.Success(session)
             }
+        }
+    }
+
+    private fun remoteDevice(address: String): BluetoothDevice? {
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: return null
+        return try {
+            adapter.getRemoteDevice(address)
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+
+    /** Cancels the half-built session's scope so a failed connect leaves nothing running. */
+    private fun failed(scope: CoroutineScope, reason: String): ConnectResult {
+        scope.cancel()
+        return ConnectResult.Failed(reason)
+    }
+
+    private fun watchForLinkLoss(
+        connection: GattConnection,
+        address: String,
+        scope: CoroutineScope,
+    ) {
+        scope.launch {
+            connection.connected.first { !it }
+            MeterLog.current.w(TAG, "Link to $address dropped")
+            // Off the session's own scope, which disconnect() is about to cancel.
+            appScope.launch { disconnect(address) }
         }
     }
 
@@ -150,6 +213,8 @@ class MeterRepository(
     }
 
     companion object {
+        private const val TAG = "MeterRepository"
+
         /** The simulator's stand-in advertisement. */
         val SIMULATED = DiscoveredMeter(
             address = "00:00:00:00:00:01",

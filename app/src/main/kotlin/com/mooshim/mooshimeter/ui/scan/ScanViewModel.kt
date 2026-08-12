@@ -157,13 +157,14 @@ class ScanViewModel(
     }
 
     /**
-     * Rebuilds the visible list.
+     * Rebuilds the visible list, in the order devices were first seen.
      *
-     * Sorted by signal strength rather than arrival, so the meter in your hand rises to the top
-     * — which matters far more in diagnostic mode, where a room full of beacons is listed too.
+     * Deliberately not sorted by signal strength, tempting though that is: RSSI updates several
+     * times a second, so a sorted list reshuffles under the user's finger and they tap the
+     * wrong device. Verified the hard way on a Pixel 8a with sixteen devices in range.
      */
     private fun publish() {
-        val found = sightings.values.sortedByDescending { it.rssi ?: Int.MIN_VALUE }
+        val found = sightings.values.toList()
         val simulated = if (showSimulated) listOf(MeterRepository.SIMULATED) else emptyList()
         _state.value = _state.value.copy(
             meters = simulated + found,
