@@ -36,6 +36,11 @@ data class ConsoleUiState(
     val probes: List<Probe> = emptyList(),
     val history: List<ConsoleEntry> = emptyList(),
     val busy: Boolean = false,
+    /** Notifications decoded since this screen opened, and the recent rate. */
+    val notifications: Int = 0,
+    val notificationsPerSecond: Float = 0f,
+    /** Which nodes the meter has pushed, and how often. */
+    val notifiedNodes: Map<String, Int> = emptyMap(),
 )
 
 /**
@@ -68,10 +73,26 @@ class ConsoleViewModel(
         // Values change constantly while streaming; the table follows them.
         session?.meter?.link?.let { link ->
             viewModelScope.launch {
-                link.updates.collect { refresh() }
+                link.updates.collect { update ->
+                    // Counting them is the quickest way to tell a meter that is streaming from
+                    // one that is merely answering reads — a distinction that is otherwise
+                    // invisible when the measured value happens to be steady.
+                    val seen = _state.value.notifications + 1
+                    val elapsed = (System.nanoTime() - openedNanos) / 1e9f
+                    val path = link.tree.nodeByCode(update.code)?.path ?: "code ${update.code}"
+                    _state.value = _state.value.copy(
+                        notifications = seen,
+                        notificationsPerSecond = if (elapsed > 0f) seen / elapsed else 0f,
+                        notifiedNodes = _state.value.notifiedNodes +
+                            (path to (_state.value.notifiedNodes[path] ?: 0) + 1),
+                    )
+                    refresh()
+                }
             }
         }
     }
+
+    private val openedNanos = System.nanoTime()
 
     fun setFilter(text: String) {
         _state.value = _state.value.copy(filter = text)
@@ -122,6 +143,16 @@ class ConsoleViewModel(
             append(" of ")
             append(SHORT_CODE_LIMIT)
             append(" addressable nodes")
+            append("  ·  ")
+            append(_state.value.notifications)
+            append(" notifications, ")
+            append("%.1f".format(_state.value.notificationsPerSecond))
+            append("/s")
+            val pushed = _state.value.notifiedNodes
+            if (pushed.isNotEmpty()) {
+                append("\n")
+                append(pushed.entries.joinToString(", ") { "${it.key} x${it.value}" })
+            }
             crc?.let { append("  ·  tree CRC ").append(Integer.toHexString(it)) }
         }
     }
