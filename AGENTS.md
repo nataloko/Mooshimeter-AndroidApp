@@ -11,8 +11,10 @@ maven.fabric.io are both gone, AGP 2.1.2 / Gradle 2.10 will not run on a modern 
 `res/layout/legacy/` was a nested resource directory AAPT2 rejects. It is being replaced with
 a Kotlin/Compose app targeting Android 17 (API 37), minSdk 31.
 
-Work happens on `rewrite-kotlin-compose`. `master` is the untouched 2019 upstream state.
-`origin` is the fork; `upstream` is `mooshim/Mooshimeter-AndroidApp`.
+Work happens on `main`, which is the fork's default branch and holds the rewrite. `master` is
+the untouched 2019 upstream state, kept for reference — do not commit to it. `origin` is the
+fork; `upstream` is `mooshim/Mooshimeter-AndroidApp`, which is why **every `gh` command in this
+repo needs an explicit `--repo nataloko/Mooshimeter-AndroidApp`** or it addresses the vendor's.
 
 The plan and milestone list live at `~/.claude/plans/nifty-cuddling-meteor.md`. Every milestone
 is written, and everything up to and including the live sample stream, graphing and autorange
