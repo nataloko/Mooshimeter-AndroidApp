@@ -41,14 +41,34 @@ class MeterAudio(
         get() = alerter.vibrateInsteadOfBeep
         set(value) { alerter.vibrateInsteadOfBeep = value }
 
+    /**
+     * Master mute, covering the continuity tone, the vibration and the spoken readout alike.
+     *
+     * Enforced here rather than at each producer so there is exactly one place that decides
+     * whether this app makes a noise — the continuity tone now plays through the media stream
+     * and so ignores the phone's ringer switch, which makes this the only reliable way to
+     * silence it.
+     */
+    @Volatile
+    var muted: Boolean = true
+        set(value) {
+            field = value
+            // Do not wait for the next sample: muting has to take effect while the tone is
+            // already sounding, which is the moment anyone reaches for it.
+            if (value) {
+                alerter.stop()
+                speaker.stop()
+            }
+        }
+
     init {
         scope.launch {
             meter.samples.collect { (channel, reading) ->
                 // Continuity is checked on every sample of either channel: the diode input can
                 // be on CH1, CH2 or both.
-                if (meter.shouldSoundContinuity()) alerter.alert() else alerter.stop()
+                if (!muted && meter.shouldSoundContinuity()) alerter.alert() else alerter.stop()
 
-                if (_speechOn.value[channel] == true) {
+                if (!muted && _speechOn.value[channel] == true) {
                     // "Busy" covers the engine still binding as well as still talking. Both mean
                     // the utterance would be dropped, and the throttle must not spend its
                     // cooldown on a reading nobody hears.

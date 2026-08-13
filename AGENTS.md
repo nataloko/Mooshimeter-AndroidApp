@@ -98,12 +98,15 @@ Each of these fails silently or crashes only on a device, never in a unit test.
 - **Do not sort the scan list by RSSI.** Signal strength updates several times a second, so a
   sorted list reshuffles under the user's finger and they tap the wrong device. First-seen
   order, always.
-- **The continuity tone is silenced by the phone's ringer switch.** It uses
-  `USAGE_ASSISTANCE_SONIFICATION`, which routes to `STREAM_SYSTEM`, and silent mode mutes that
-  stream — so on a muted phone shorting the probes does nothing audible and looks like a broken
-  feature. Faithful to the Java, which used `STREAM_RING`, and arguably wrong for a continuity
-  tester; "Vibrate instead of beep" in settings is the way round it. Check the ringer before
-  concluding the buzzer is broken.
+- **The continuity tone plays on the media stream, and that is deliberate.** `USAGE_MEDIA`, not
+  the `USAGE_ASSISTANCE_SONIFICATION` it looks like it should be and not the Java's
+  `STREAM_RING`. Both of those route to `STREAM_SYSTEM`, which the ringer switch mutes — so on
+  a silenced phone shorting the probes did nothing at all, and since silence is *also* this
+  feature's "no continuity" answer, the user cannot tell a muted phone from an open circuit.
+  Because that puts the tone beyond the phone's own silent mode, the app carries its own mute,
+  on by default, in the meter screen's bar. Do not "fix" the usage back without also solving
+  that. Verify with `adb shell dumpsys audio | grep piid` — the track should read
+  `usage=USAGE_MEDIA`, and `state:` should stay `stopped` for a full continuity cycle when muted.
 - **`ScanRecord.getBytes()` can exceed 31 bytes.** It hands back the advertisement *and* the
   scan response concatenated, so a record reaches 62. Any parser bound to 31 is wrong; there is
   a test pinned to a 32-byte record captured off the air.

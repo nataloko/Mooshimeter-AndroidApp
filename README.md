@@ -14,7 +14,9 @@ It installs alongside the official app rather than replacing it: the application
 - All inputs the firmware offers: current, voltage, internal temperature, aux voltage,
   resistance and diode
 - A graph with independent per-channel pan and zoom
-- Spoken readout and a continuity buzzer, both of which keep working with the screen off
+- Spoken readout and a continuity buzzer, both of which keep working with the screen off. The
+  buzzer plays at media volume so the phone's silent mode cannot swallow it; the app has its own
+  mute, on by default, in the bar at the top of the meter screen
 - Recording to the meter's SD card, and downloading those logs over BLE with resume
 - A protocol console for inspecting the meter's configuration tree directly
 

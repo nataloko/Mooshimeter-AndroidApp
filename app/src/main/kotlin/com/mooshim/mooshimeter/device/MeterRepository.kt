@@ -152,9 +152,12 @@ class MeterRepository(
 
             is TreeAttachResult.Success -> {
                 val audio = MeterAudio(context, meter, scope)
-                // Keep the alerter following the preference for as long as the session lives.
+                // Keep the alerter following the preferences for as long as the session lives.
                 scope.launch {
-                    globalPreferences.state.collect { audio.vibrateInsteadOfBeep = it.vibrationAlert }
+                    globalPreferences.state.collect {
+                        audio.vibrateInsteadOfBeep = it.vibrationAlert
+                        audio.muted = it.muted
+                    }
                 }
                 val logs = MeterLogs(link, scope).apply { start() }
                 val session = MeterSession(

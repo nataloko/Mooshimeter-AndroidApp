@@ -19,6 +19,15 @@ data class GlobalPrefs(
     val vibrationAlert: Boolean = false,
     val showSimulatedMeter: Boolean = true,
     val showAllBleDevices: Boolean = false,
+    /**
+     * Master mute over everything the app plays, and on by default.
+     *
+     * On by default because the continuity tone plays through the media stream, which the
+     * ringer switch does not silence: an app that can make noise the phone's own silent mode
+     * cannot stop should not start out able to. Turning the spoken readout on clears it, so the
+     * default costs a tap rather than leaving a dead button (see MeterViewModel.toggleSpeech).
+     */
+    val muted: Boolean = true,
 )
 
 private val Context.globalDataStore: DataStore<Preferences> by preferencesDataStore(name = "global")
@@ -42,6 +51,7 @@ class GlobalPreferences(private val context: Context, private val scope: Corouti
                 vibrationAlert = prefs[VIBRATION_ALERT] ?: false,
                 showSimulatedMeter = prefs[SHOW_SIMULATED_METER] ?: true,
                 showAllBleDevices = prefs[SHOW_ALL_BLE_DEVICES] ?: false,
+                muted = prefs[MUTED] ?: true,
             )
         }
         .stateIn(scope, SharingStarted.Eagerly, GlobalPrefs())
@@ -50,6 +60,7 @@ class GlobalPreferences(private val context: Context, private val scope: Corouti
     fun setVibrationAlert(value: Boolean) = put(VIBRATION_ALERT, value)
     fun setShowSimulatedMeter(value: Boolean) = put(SHOW_SIMULATED_METER, value)
     fun setShowAllBleDevices(value: Boolean) = put(SHOW_ALL_BLE_DEVICES, value)
+    fun setMuted(value: Boolean) = put(MUTED, value)
 
     private fun put(key: Preferences.Key<Boolean>, value: Boolean) {
         scope.launch { context.globalDataStore.edit { it[key] = value } }
@@ -60,5 +71,6 @@ class GlobalPreferences(private val context: Context, private val scope: Corouti
         val VIBRATION_ALERT = booleanPreferencesKey("VIBRATION_ALERT")
         val SHOW_SIMULATED_METER = booleanPreferencesKey("SHOW_SIMULATED_METER")
         val SHOW_ALL_BLE_DEVICES = booleanPreferencesKey("SHOW_ALL_BLE_DEVICES")
+        val MUTED = booleanPreferencesKey("MUTED")
     }
 }

@@ -58,6 +58,14 @@ fun SettingsScreen(
             )
             HorizontalDivider()
             SettingRow(
+                title = "Mute",
+                subtitle = "Silences the continuity tone and the spoken readout. On by default: " +
+                    "the tone plays at media volume, which the phone's silent mode does not stop.",
+                checked = prefs.muted,
+                onChange = preferences::setMuted,
+            )
+            HorizontalDivider()
+            SettingRow(
                 title = "Vibrate instead of beep",
                 subtitle = "Continuity alerts buzz the phone rather than sounding a tone",
                 checked = prefs.vibrationAlert,

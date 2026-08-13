@@ -8,8 +8,11 @@ import com.mooshim.meter.device.MeterPreferences
 import com.mooshim.meter.device.MeterState
 import com.mooshim.mooshimeter.device.MeterRepository
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -49,8 +52,21 @@ class MeterViewModel(
         session?.meter?.setMathMode(mode)
     }
 
+    /** The app-wide mute, which starts on. Global rather than per-meter: it is about the phone. */
+    val muted: StateFlow<Boolean> = repository.globalPreferences.state
+        .map { it.muted }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.globalPreferences.state.value.muted)
+
+    fun toggleMute() = repository.globalPreferences.setMuted(!muted.value)
+
     fun toggleSpeech(channel: Channel) {
-        session?.audio?.toggleSpeech(channel)
+        val audio = session?.audio ?: return
+        val turningOn = audio.speechOn.value[channel] != true
+        audio.toggleSpeech(channel)
+        // Asking for a readout while muted is not ambiguous, so honour it rather than leaving a
+        // button that lights up and says nothing. The mute control flips in the bar, so the
+        // change is visible rather than silent.
+        if (turningOn && muted.value) repository.globalPreferences.setMuted(false)
     }
 
     /** Per-meter settings; the auto-range flags drive both the menus and the autorange loop. */

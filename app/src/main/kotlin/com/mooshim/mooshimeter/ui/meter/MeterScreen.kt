@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -47,8 +49,13 @@ import com.mooshim.mooshimeter.ui.theme.Channel2Color
  * The meter screen.
  *
  * Reproduces the proportions of the old `activity_meter.xml`: per channel a row of
- * [input | range], a large value readout, then [ZERO | SOUND]; below that the math row, the
+ * [input | range], a large value readout, then [ZERO | READOUT]; below that the math row, the
  * rate and depth row, and the logging and graph row.
+ *
+ * The old app labelled the readout button "SOUND", which named the wrong thing: the app has two
+ * sounds and this button controls only one of them. The continuity buzzer is the other, and it
+ * is not switched here at all. "READOUT" says what it does — speak the value aloud — and leaves
+ * "sound" to mean the app as a whole, which is what the mute in the bar governs.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +69,7 @@ fun MeterScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val disconnected by viewModel.disconnected.collectAsStateWithLifecycle()
+    val muted by viewModel.muted.collectAsStateWithLifecycle()
 
     if (disconnected) {
         DisconnectedNotice(onBack, modifier)
@@ -85,6 +93,18 @@ fun MeterScreen(
                     }
                 },
                 actions = {
+                    // The mute belongs in the bar, not in settings: the tone plays through the
+                    // media stream, so this is the only control that silences it, and it has to
+                    // be one tap away while it is sounding.
+                    IconButton(onClick = viewModel::toggleMute) {
+                        Text(
+                            if (muted) "🔇" else "🔊",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics {
+                                contentDescription = if (muted) "Muted. Turn sound on" else "Mute"
+                            },
+                        )
+                    }
                     IconButton(onClick = onOpenConsole) {
                         Text("{}", style = MaterialTheme.typography.titleMedium)
                     }
@@ -200,7 +220,7 @@ private fun ChannelBlock(
                     ButtonDefaults.filledTonalButtonColors()
                 },
             ) {
-                Text(if (speaking) "SOUND: ON" else "SOUND: OFF", maxLines = 1)
+                Text(if (speaking) "READOUT: ON" else "READOUT: OFF", maxLines = 1)
             }
         }
     }

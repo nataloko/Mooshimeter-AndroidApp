@@ -82,9 +82,15 @@ class ContinuityTone(private val scope: CoroutineScope) {
         return AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    // The Java used the deprecated STREAM_RING. Sonification is what this
-                    // actually is, and unlike a media usage it is not ducked by other audio.
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    // USAGE_MEDIA, deliberately, and a departure from both the Java (STREAM_RING)
+                    // and the obvious choice (USAGE_ASSISTANCE_SONIFICATION). Both of those route
+                    // to STREAM_SYSTEM, which the ringer switch mutes — so on a silenced phone
+                    // shorting the probes did nothing at all and read as a broken feature. A
+                    // continuity tester that goes quiet when the phone is on silent is worse than
+                    // useless, because silence is also its "no continuity" answer. Media volume
+                    // is the one stream a user reaches for deliberately, and the app's own mute
+                    // button is the intended way to shut this up.
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build(),
             )
