@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -100,7 +102,29 @@ class Mooshimeter(
         rebuildDescriptors()
         refreshState()
         observeUpdates()
+        startHeartbeat()
         return attach
+    }
+
+    /**
+     * Keeps the meter from hanging up on us.
+     *
+     * The Mooshimeter must hear from the phone every 20 seconds or it decides the phone has
+     * fallen into a phantom connection and drops the link itself. Reading a harmless node is
+     * enough; the Java read `PCB_VERSION` every 10 s from 1 s after connect
+     * (MooshimeterDevice.java:535-552) and this does the same.
+     *
+     * Not optional, and not visible in any test against the simulator: without it a real meter
+     * disconnects after roughly half a minute, which is exactly what it did on first contact.
+     */
+    private fun startHeartbeat() {
+        scope.launch {
+            delay(HEARTBEAT_FIRST_DELAY_MILLIS)
+            while (isActive) {
+                link.read(PCB_VERSION)
+                delay(HEARTBEAT_PERIOD_MILLIS)
+            }
+        }
     }
 
     private fun observeUpdates() {
@@ -448,6 +472,16 @@ class Mooshimeter(
         private const val TRIGGER_PAUSE = 0
         private const val TRIGGER_STREAM = 2
         private const val AUTORANGE_COOLDOWN_MILLIS = 500L
+
+        /** The node the heartbeat reads. Harmless, cheap, and always present. */
+        const val PCB_VERSION = "PCB_VERSION"
+
+        /**
+         * Half the meter's 20 s patience, so one lost packet does not cost the link.
+         * Both values are the Java's (MooshimeterDevice.java:538, :550).
+         */
+        const val HEARTBEAT_PERIOD_MILLIS = 10_000L
+        const val HEARTBEAT_FIRST_DELAY_MILLIS = 1_000L
 
         /** Roughly 8 s of headroom at the meter's fastest stream rate. */
         private const val SAMPLE_BUFFER = 1024

@@ -8,6 +8,7 @@ import com.mooshim.meter.sim.FakeMeterTransport
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -240,6 +241,26 @@ class MooshimeterTest {
         // is what the logging controls surface in place of a switch that would do nothing.
         assertEquals(0, meter.state.value.loggingStatus)
     }
+
+    /**
+     * A real Mooshimeter hangs up after about 20 seconds of silence from the phone — it assumes
+     * the link has gone phantom. The first connection to actual hardware dropped at 32 s with
+     * status 19, "peer closed", because this was missing. Nothing in a simulator-only test suite
+     * can notice that, so the heartbeat itself is what gets asserted here.
+     */
+    @Test
+    fun `a heartbeat keeps reading the meter so it does not hang up`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (_, transport) = connected()
+            transport.requestLog.clear()
+
+            // Three heartbeat periods, with the meter's own patience as the yardstick: there
+            // must never be a 20 s stretch with no traffic.
+            advanceTimeBy(Mooshimeter.HEARTBEAT_PERIOD_MILLIS * 3)
+
+            val beats = transport.requestLog.count { it == "READ ${Mooshimeter.PCB_VERSION}" }
+            assertTrue("expected roughly three heartbeats, got $beats", beats >= 3)
+        }
 
     @Test
     fun `the logging interval is stored in whole seconds`() = runTest(UnconfinedTestDispatcher()) {
