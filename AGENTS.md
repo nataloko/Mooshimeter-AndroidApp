@@ -103,6 +103,32 @@ Each of these fails silently or crashes only on a device, never in a unit test.
 
 ## Answered on hardware
 
+Verified against a real meter (`Mooshimeter-BS`, PCB 8, firmware 2018-03-28): scan, connect,
+tree handshake (41 nodes, CRC `e9b18bb4`), live sample stream, autorange, the OUT OF RANGE
+rule, and the whole input list. Two bugs only hardware could show, both now fixed and tested:
+
+- **The meter hangs up without a heartbeat.** It drops the link after ~20 s of silence from the
+  phone; first contact disconnected at 32 s with status 19. `Mooshimeter.startHeartbeat` reads
+  `PCB_VERSION` every 10 s, as the Java did.
+- **LINK nodes are real, and this app depends on them.** An earlier reading of the Java
+  concluded no LINK was reachable on any tree. Wrong: real firmware has
+  `CH1:MAPPING:SHARED` and `CH2:MAPPING:SHARED`, and they are how both channels reach aux
+  voltage, resistance and diode. A LINK's *own short name* is the path of its target. The app
+  had been listing a bare "SHARED" entry that measures nothing, leaving four of seven inputs
+  unreachable. `SimulatedTree` now has the same shape — it had duplicated the shared inputs
+  under each channel, which was tidier and hid the bug.
+
+**Unresolved:** on first contact the meter would not stream — `SAMPLING:TRIGGER` read back 2,
+both channels on MEAN, and over 75 s it pushed `BAT_V` and `LOG:STATUS` on its own timer but
+never a single `CH1:VALUE`. Opening the vendor's Play Store app once cleared it, after which
+this app streams at ~8 Hz and has kept streaming through trigger cycling, a zeroed clock and
+input changes. Ruled out as the cause: the clock (`TIME_UTC`, which the vendor app sets and this
+app does not), the trigger value, the analysis mode and the channel mapping. The likeliest
+remaining explanation is that the meter was left stalled by the repeated unclean disconnects
+from the missing heartbeat. **Not reproduced since.** If it recurs, the console's notification
+breakdown is the tool: it names every node the meter pushes, which is the only way to tell a
+streaming meter from one that merely answers reads when the measured value is steady.
+
 The BLE work was verified on a Pixel 8a (API 37) with no meter present, by scanning real
 traffic and connecting to an ordinary BLE sensor. What that settled:
 
@@ -132,11 +158,17 @@ Each has a test that fails loudly and a comment explaining why.
   expected bytes in `ValueCodecTest`. It is what has shipped for a decade.
 - **CRC32 is computed over the compressed blob**, not the plaintext.
 - **A tree may hold at most 128 addressable nodes**, because 0x80 is the write flag. Exceeding
-  it throws rather than truncating.
+  it throws rather than truncating. A real 2018 meter uses 41 of them.
+- **A LINK resolves by its own short name**, read as a path from the root. PLAIN and LINK carry
+  no short code, so they never appear in the console's node table — only in a tree walk.
 - **VAL_U32 stays signed.** `ADMIN:CRC32` is read as U32 and written straight back as a decimal
   string; it only round-trips if both ends agree it is signed.
 - A partially-arrived value must be **left in the buffer**, not discarded — that is how
   multi-packet strings and blobs reassemble.
+
+One conclusion in the original plan was simply wrong, and hardware is why: it argued from two
+disagreeing LINK resolvers that no real tree contains a LINK. Treat plan claims about firmware
+as hypotheses until a meter confirms them.
 
 Deviations from the Java are allowed, but each one must be named in a comment, justified, and
 covered by a test. Three exist so far: unsigned U8/U16 decode, little-endian sample buffers at
