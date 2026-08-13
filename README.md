@@ -37,8 +37,8 @@ simulated meter" in settings.
 ## Status
 
 Verified against a real meter (PCB 8, firmware 2018-03-28): scanning, connection, the
-configuration tree handshake, live streaming, autoranging, every input, graphing, and log
-listing and download. Not yet verified on hardware: the continuity buzzer, and a value-for-value
+configuration tree handshake, live streaming, autoranging, every input, graphing, log listing
+and download, and the continuity buzzer. Not yet verified on hardware: a value-for-value
 comparison against the vendor's app.
 
 ## Licence

@@ -16,8 +16,9 @@ Work happens on `rewrite-kotlin-compose`. `master` is the untouched 2019 upstrea
 
 The plan and milestone list live at `~/.claude/plans/nifty-cuddling-meteor.md`. Every milestone
 is written, and everything up to and including the live sample stream, graphing and autorange
-has now been exercised against a real meter — see "Answered on hardware". Still unverified on
-hardware: the continuity buzzer, and a value-for-value comparison against the vendor's app. Say which is which plainly rather than implying otherwise.
+has now been exercised against a real meter — see "Answered on hardware". The one thing still unverified on
+hardware is a value-for-value comparison against the vendor's app. Say which is which plainly
+rather than implying otherwise.
 
 **The protocol console is the first thing to open on a real meter.** Connect, tap `{}` on the
 meter screen: it prints the node table and answers, on sight, whether this firmware carries the
@@ -97,6 +98,12 @@ Each of these fails silently or crashes only on a device, never in a unit test.
 - **Do not sort the scan list by RSSI.** Signal strength updates several times a second, so a
   sorted list reshuffles under the user's finger and they tap the wrong device. First-seen
   order, always.
+- **The continuity tone is silenced by the phone's ringer switch.** It uses
+  `USAGE_ASSISTANCE_SONIFICATION`, which routes to `STREAM_SYSTEM`, and silent mode mutes that
+  stream — so on a muted phone shorting the probes does nothing audible and looks like a broken
+  feature. Faithful to the Java, which used `STREAM_RING`, and arguably wrong for a continuity
+  tester; "Vibrate instead of beep" in settings is the way round it. Check the ringer before
+  concluding the buzzer is broken.
 - **`ScanRecord.getBytes()` can exceed 31 bytes.** It hands back the advertisement *and* the
   scan response concatenated, so a record reaches 62. Any parser bound to 31 is wrong; there is
   a test pinned to a 32-byte record captured off the air.
@@ -105,7 +112,7 @@ Each of these fails silently or crashes only on a device, never in a unit test.
 
 Verified against a real meter (`Mooshimeter-BS`, PCB 8, firmware 2018-03-28): scan, connect,
 tree handshake (41 nodes, CRC `e9b18bb4`), live sample stream, autorange, the OUT OF RANGE
-rule, and the whole input list. Two bugs only hardware could show, both now fixed and tested:
+rule, the whole input list, and the continuity buzzer. Two bugs only hardware could show, both now fixed and tested:
 
 - **The meter hangs up without a heartbeat.** It drops the link after ~20 s of silence from the
   phone; first contact disconnected at 32 s with status 19. `Mooshimeter.startHeartbeat` reads
