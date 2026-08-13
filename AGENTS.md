@@ -15,9 +15,11 @@ Work happens on `rewrite-kotlin-compose`. `master` is the untouched 2019 upstrea
 `origin` is the fork; `upstream` is `mooshim/Mooshimeter-AndroidApp`.
 
 The plan and milestone list live at `~/.claude/plans/nifty-cuddling-meteor.md`. Every milestone
-is written. M3 (connect), M5 (readings) and M8 (logs) are **written but unverified against a
-physical meter** — the whole app has only ever run against the simulator and, for the BLE layer,
-against ordinary Bluetooth devices in range. Say that plainly rather than implying otherwise.
+is written, and everything up to and including the live sample stream, graphing and autorange
+has now been exercised against a real meter — see "Answered on hardware". Still unverified on
+hardware: the **log directory and download** (the meter tested had no SD card, so only the node
+names are confirmed), the continuity buzzer, and a value-for-value comparison against the
+vendor's app. Say which is which plainly rather than implying otherwise.
 
 **The protocol console is the first thing to open on a real meter.** Connect, tap `{}` on the
 meter screen: it prints the node table and answers, on sight, whether this firmware carries the
