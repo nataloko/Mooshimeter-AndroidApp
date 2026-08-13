@@ -6,6 +6,7 @@ import com.mooshim.meter.device.Channel
 import com.mooshim.meter.device.MathMode
 import com.mooshim.meter.device.MeterPreferences
 import com.mooshim.meter.device.MeterState
+import com.mooshim.meter.device.Mooshimeter
 import com.mooshim.mooshimeter.device.MeterRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -82,12 +83,53 @@ class MeterViewModel(
     fun loggingStatusMessage(status: Int): String =
         session?.meter?.loggingStatusMessage(status) ?: ""
 
+    // ---- Reboot and shipping mode ----
+
+    /** False on firmware without a REBOOT node, where the menu simply does not offer them. */
+    val canReboot: Boolean get() = session?.meter?.canReboot == true
+
+    /**
+     * Why the meter went away, when the app is the one that sent it away. Null for an ordinary
+     * drop, where "Meter disconnected" is the whole story — but after a deliberate reboot or
+     * hibernation the difference between "it broke" and "it did what you asked" is the whole
+     * message, and shipping mode in particular is unrecoverable without knowing how to wake it.
+     */
+    private val _disconnectNotice = MutableStateFlow<String?>(null)
+    val disconnectNotice: StateFlow<String?> = _disconnectNotice.asStateFlow()
+
+    fun reboot() = powerCommand(REBOOTING) { it.reboot() }
+
+    fun enterShippingMode() = powerCommand(HIBERNATING) { it.enterShippingMode() }
+
+    /**
+     * Sends the command and then tears the session down deliberately, rather than waiting to
+     * notice the link has died. The meter is gone the instant it reads the byte; leaving GATT
+     * open would only mean the stack holds a connection to nothing until it times out.
+     */
+    private fun powerCommand(notice: String, send: suspend (Mooshimeter) -> Boolean) {
+        val meter = session?.meter ?: return
+        viewModelScope.launch {
+            if (!send(meter)) return@launch
+            _disconnectNotice.value = notice
+            disconnect()
+        }
+    }
+
     fun disconnect() {
         repository.disconnect(address)
         _disconnected.value = true
     }
 
-    private fun withMeter(block: suspend (com.mooshim.meter.device.Mooshimeter) -> Unit) {
+    private companion object {
+        const val REBOOTING =
+            "Meter rebooting. It should reappear in the scan list within a few seconds."
+
+        const val HIBERNATING = "Meter in shipping mode. Its radio is off, so it will not " +
+            "appear in the scan list at all — bridge the C and Ω inputs for ten seconds to " +
+            "wake it."
+    }
+
+    private fun withMeter(block: suspend (Mooshimeter) -> Unit) {
         val meter = session?.meter ?: return
         viewModelScope.launch { block(meter) }
     }

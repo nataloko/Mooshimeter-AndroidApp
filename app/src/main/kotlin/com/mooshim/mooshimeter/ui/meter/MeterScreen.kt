@@ -1,6 +1,5 @@
 package com.mooshim.mooshimeter.ui.meter
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -18,7 +18,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -28,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,6 +57,10 @@ import com.mooshim.mooshimeter.ui.theme.Channel2Color
  * sounds and this button controls only one of them. The continuity buzzer is the other, and it
  * is not switched here at all. "READOUT" says what it does — speak the value aloud — and leaves
  * "sound" to mean the app as a whole, which is what the mute in the bar governs.
+ *
+ * The bar's ⋮ menu holds reboot and shipping mode, which the old app kept in a per-meter
+ * preferences screen. There is no such screen here, and these are the only two settings that
+ * would have needed one — everything else is either on this screen or genuinely global.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,13 +75,16 @@ fun MeterScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val disconnected by viewModel.disconnected.collectAsStateWithLifecycle()
     val muted by viewModel.muted.collectAsStateWithLifecycle()
+    val disconnectNotice by viewModel.disconnectNotice.collectAsStateWithLifecycle()
 
     if (disconnected) {
-        DisconnectedNotice(onBack, modifier)
+        DisconnectedNotice(disconnectNotice ?: "Meter disconnected", onBack, modifier)
         return
     }
 
     KeepScreenOn()
+
+    var pendingPowerAction by remember { mutableStateOf<PowerAction?>(null) }
 
     Scaffold(
         modifier = modifier,
@@ -108,6 +116,9 @@ fun MeterScreen(
                     IconButton(onClick = onOpenConsole) {
                         Text("{}", style = MaterialTheme.typography.titleMedium)
                     }
+                    if (viewModel.canReboot) {
+                        PowerMenu(onSelect = { pendingPowerAction = it })
+                    }
                 },
             )
         },
@@ -127,7 +138,95 @@ fun MeterScreen(
             SamplingRow(state, viewModel)
             LoggingRow(state, viewModel, onOpenGraph, onOpenLogs)
         }
+
+        pendingPowerAction?.let { action ->
+            PowerConfirmation(
+                action = action,
+                onDismiss = { pendingPowerAction = null },
+                onConfirm = {
+                    pendingPowerAction = null
+                    when (action) {
+                        PowerAction.REBOOT -> viewModel.reboot()
+                        PowerAction.SHIPPING -> viewModel.enterShippingMode()
+                    }
+                },
+            )
+        }
     }
+}
+
+/**
+ * The two commands that end the session on purpose.
+ *
+ * Both are confirmed first, which the old app only did for shipping mode. Reboot deserves it
+ * too: it is one tap from the reading, and it drops a connection the user may have spent a
+ * while establishing. Shipping mode is the more serious of the two — the meter's radio goes
+ * off, so nothing on the phone can undo it, and the only way back is physical.
+ */
+private enum class PowerAction(
+    val menuLabel: String,
+    val title: String,
+    val body: String,
+    val confirm: String,
+) {
+    REBOOT(
+        menuLabel = "Reboot meter",
+        title = "Reboot the meter?",
+        body = "The meter restarts and this connection ends. It should reappear in the scan " +
+            "list within a few seconds.",
+        confirm = "Reboot",
+    ),
+    SHIPPING(
+        menuLabel = "Shipping mode",
+        title = "Put the meter into shipping mode?",
+        body = "The meter hibernates and switches its radio off, so it stops advertising and " +
+            "cannot be found by any app. To wake it, bridge the C and Ω inputs for ten " +
+            "seconds.\n\nUse this before storing or posting the meter — the radio is what " +
+            "flattens the batteries while it sits unused.",
+        confirm = "Hibernate",
+    ),
+}
+
+/** The ⋮ menu in the bar. Absent entirely on firmware with no REBOOT node. */
+@Composable
+private fun PowerMenu(onSelect: (PowerAction) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Text(
+                "⋮",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { contentDescription = "More" },
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            PowerAction.entries.forEach { action ->
+                DropdownMenuItem(
+                    text = { Text(action.menuLabel) },
+                    onClick = {
+                        expanded = false
+                        onSelect(action)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PowerConfirmation(
+    action: PowerAction,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(action.title) },
+        text = { Text(action.body) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(action.confirm) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -361,19 +460,33 @@ private fun MenuButton(
 }
 
 @Composable
-private fun DisconnectedNotice(onBack: () -> Unit, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .clip(RoundedCornerShape(0.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            // Honest about what happened, rather than the old app's null-check-and-go-back.
-            Text("Meter disconnected", style = MaterialTheme.typography.titleMedium)
-            Button(onClick = onBack, modifier = Modifier.padding(top = 12.dp)) {
-                Text("Back to scan")
+private fun DisconnectedNotice(
+    message: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // A Surface, not a Box with a background modifier. The modifier paints the surface colour
+    // but does not set the content colour to match, so the text below was drawing in the
+    // default near-black on a near-black background. Barely legible when it only ever said
+    // "Meter disconnected", and no longer acceptable now the message can be the instructions
+    // for waking a hibernating meter.
+    Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Box(contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 32.dp),
+            ) {
+                // Honest about what happened, rather than the old app's null-check-and-go-back.
+                // The message says which kind of gone this is: a link that dropped on its own,
+                // a meter restarting, or one hibernating that needs waking by hand.
+                Text(
+                    message,
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                )
+                Button(onClick = onBack, modifier = Modifier.padding(top = 12.dp)) {
+                    Text("Back to scan")
+                }
             }
         }
     }

@@ -183,6 +183,10 @@ Each has a test that fails loudly and a comment explaining why.
   string; it only round-trips if both ends agree it is signed.
 - A partially-arrived value must be **left in the buffer**, not discarded — that is how
   multi-packet strings and blobs reassemble.
+- **A `REBOOT` write is never acknowledged.** The meter acts on the byte before it could answer
+  it, so `Mooshimeter.writeReboot` passes `awaitEcho = false`. Await it and every reboot costs
+  the full 2 s timeout and logs "the meter did not answer" for a command that worked. Same for
+  shipping mode: it is choice 1 of the same node.
 
 One conclusion in the original plan was simply wrong, and hardware is why: it argued from two
 disagreeing LINK resolvers that no real tree contains a LINK. Treat plan claims about firmware

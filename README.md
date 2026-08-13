@@ -18,6 +18,9 @@ It installs alongside the official app rather than replacing it: the application
   buzzer plays at media volume so the phone's silent mode cannot swallow it; the app has its own
   mute, on by default, in the bar at the top of the meter screen
 - Recording to the meter's SD card, and downloading those logs over BLE with resume
+- Reboot and shipping mode, from the ⋮ menu on the meter screen. Shipping mode hibernates the
+  meter and switches its radio off for storage or posting; bridging the C and Ω inputs for ten
+  seconds wakes it again
 - A protocol console for inspecting the meter's configuration tree directly
 
 Not included, deliberately: the firmware updater (the vendor's implementation is Texas

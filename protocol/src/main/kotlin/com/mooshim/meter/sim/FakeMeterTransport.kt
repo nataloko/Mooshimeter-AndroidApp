@@ -72,6 +72,9 @@ class FakeMeterTransport(
     // ---- Transport ----
 
     override suspend fun write(packet: ByteArray) {
+        // A rebooting or hibernating meter answers nothing at all, so every read times out.
+        // That is exactly what the app sees from real hardware after a REBOOT write.
+        if (poweredOff) return
         // The phone's packets are [seq][opcode][value...]. No reassembly is needed in this
         // direction: the protocol has no multi-packet write, since a payload over 19 bytes is
         // rejected outright. So each packet is a complete request.
@@ -99,6 +102,9 @@ class FakeMeterTransport(
         }
         requestLog += "WRITE ${node.path} = $decoded"
         applyWrite(node, decoded)
+        // A REBOOT write takes effect before the meter could answer it. There is nothing to
+        // respond with; the link simply goes quiet.
+        if (poweredOff) return
         respond(node)
     }
 
@@ -126,7 +132,28 @@ class FakeMeterTransport(
                 if (index < 0) stopDownload() else scope.launch { streamLog(index) }
             }
             "LOG:DELETE" -> logs.removeAll { it.index == value.asInt }
+
+            "REBOOT" -> powerDown(shipping = value.asInt == REBOOT_SHIPPING)
         }
+    }
+
+    // ---- Power ----
+
+    /** True once the phone has told the meter to restart or hibernate. */
+    var poweredOff: Boolean = false
+        private set
+
+    /**
+     * Goes silent, which is the honest model of both commands: the meter stops answering and
+     * the link dies. It does not come back — the simulator's equivalent of a meter finishing
+     * its reboot is the app building a fresh transport on the next connect, which is what
+     * happens anyway, since the session is torn down along with the link.
+     */
+    private fun powerDown(shipping: Boolean) {
+        poweredOff = true
+        stopStreaming()
+        stopDownload()
+        MeterLog.current.d(TAG, if (shipping) "Entering shipping mode" else "Rebooting")
     }
 
     // ---- On-meter logs ----
@@ -361,6 +388,9 @@ class FakeMeterTransport(
         const val TRIGGER_OFF = 0
         const val TRIGGER_SINGLE = 1
         const val TRIGGER_CONTINUOUS = 2
+
+        /** REBOOT chooser indices; 0 is an ordinary restart. */
+        const val REBOOT_SHIPPING = 1
 
         /** LOG:STATUS indices, from the message table at MooshimeterDevice.java:781-788. */
         const val LOG_STATUS_OK = 0

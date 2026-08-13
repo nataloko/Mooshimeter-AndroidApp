@@ -307,6 +307,50 @@ class Mooshimeter(
     /** Logging status text, from the table at MooshimeterDevice.java:781-788. */
     fun loggingStatusMessage(status: Int): String = LOG_STATUS.getOrElse(status) { "UNKNOWN" }
 
+    // ---- Power ----
+
+    /**
+     * Whether this firmware carries the REBOOT node at all.
+     *
+     * Read from the tree rather than assumed. Every other capability in this class degrades to
+     * a missing menu entry on firmware that lacks it, and these two are commands with
+     * consequences — offering a button that silently does nothing would be worse here than
+     * anywhere else in the app.
+     */
+    val canReboot: Boolean get() = link.tree.node(REBOOT) != null
+
+    /**
+     * Restarts the meter. The link drops immediately and the meter comes back advertising a few
+     * seconds later. `MooshimeterDevice.reboot` (legacy-app MooshimeterDevice.java:571-573).
+     */
+    suspend fun reboot(): Boolean = writeReboot(REBOOT_NORMAL)
+
+    /**
+     * Hibernates the meter and switches its radio off, so it stops advertising and cannot be
+     * scanned for at all. Bridging the C and Ω inputs for ten seconds wakes it
+     * (legacy-app PreferencesActivity.java:169-183).
+     *
+     * This is what to do before storing or posting a meter: the radio is what flattens the
+     * cells while it sits in a drawer.
+     */
+    suspend fun enterShippingMode(): Boolean = writeReboot(REBOOT_SHIPPING)
+
+    /**
+     * Both commands are one write to the same chooser, and **neither is ever acknowledged**:
+     * the meter acts on the byte before it could answer it. So this must not wait for the echo.
+     * Waiting would spend the full 2 s timeout and log "the meter did not answer" for a command
+     * that in fact worked perfectly — and it would delay tearing the link down by two seconds,
+     * with the meter already gone.
+     */
+    private suspend fun writeReboot(choice: Int): Boolean {
+        if (!canReboot) {
+            MeterLog.current.e("Mooshimeter", "This firmware has no $REBOOT node")
+            return false
+        }
+        link.write(REBOOT, NodeValue.IntVal(choice), awaitEcho = false)
+        return true
+    }
+
     // ---- Autorange ----
 
     private suspend fun maybeAutorange() {
@@ -526,6 +570,14 @@ class Mooshimeter(
 
         /** The node the heartbeat reads. Harmless, cheap, and always present. */
         const val PCB_VERSION = "PCB_VERSION"
+
+        /**
+         * The reboot chooser: 0 restarts, 1 hibernates. The Java sent these as the command
+         * strings "REBOOT 0" and "REBOOT 1" (MooshimeterDevice.java:571-577).
+         */
+        const val REBOOT = "REBOOT"
+        private const val REBOOT_NORMAL = 0
+        private const val REBOOT_SHIPPING = 1
 
         /**
          * Half the meter's 20 s patience, so one lost packet does not cost the link.
