@@ -125,22 +125,65 @@ class ConfigTree(root: ConfigNode = bootstrapRoot()) {
      * Resolves a CHOOSER to the child it currently selects, following LINK indirection.
      *
      * The Java had two disagreeing implementations: `ConfigNode.getChosen()` resolved a LINK
-     * by its *name* (ConfigTree.java:132-138) while `getChosenNode()` resolved it by its
-     * *value* (:641-655) — and since value starts as an Integer, that path would have thrown
-     * ClassCastException. So no LINK is reachable on any real tree. Resolving by name here,
-     * with a warning if one is ever traversed, so it surfaces instead of crashing.
+     * by its *name* (ConfigTree.java:132-138) while `getInputNode()` resolved it by its
+     * *value* (MooshimeterDevice.java:138-148) — and since value starts as an Integer, that
+     * second path would have thrown ClassCastException. Resolving by name, as the working one
+     * did.
      */
     fun chosen(path: String): ConfigNode? {
         val chooser = node(path) ?: return null
         val index = chooser.value?.asInt ?: 0
-        val picked = chooser.children.getOrNull(index) ?: return null
-        if (picked.type != NodeType.LINK) return picked
+        return resolve(chooser.children.getOrNull(index) ?: return null)
+    }
 
-        MeterLog.current.w(TAG, "Traversed a LINK node at ${picked.path} -> ${picked.name}")
-        return node(picked.name)
+    /**
+     * Follows LINK indirection to the node actually referred to.
+     *
+     * A LINK's *own short name* is the path of its target, read from the root — so
+     * `CH1:MAPPING:SHARED` points at the top-level `SHARED` node. Real firmware does use these:
+     * a 2018 meter (PCB 8) has exactly two, `CH1:MAPPING:SHARED` and `CH2:MAPPING:SHARED`,
+     * which is how both channels reach the one set of aux-voltage, resistance and diode inputs.
+     * An earlier reading of the Java concluded no LINK was reachable; hardware says otherwise.
+     */
+    fun resolve(node: ConfigNode): ConfigNode? {
+        var current: ConfigNode? = node
+        var hops = 0
+        while (current != null && current.type == NodeType.LINK) {
+            if (hops++ >= MAX_LINK_HOPS) {
+                MeterLog.current.e(TAG, "LINK cycle at ${node.path}, giving up")
+                return null
+            }
+            current = node(current.name)
+        }
+        return current
     }
 
     fun chosenName(path: String): String? = chosen(path)?.name
+
+    /**
+     * Follows choosers and links from [path] until neither applies, giving the node actually
+     * selected — e.g. `CH1:MAPPING` on real firmware resolves through the shared link and the
+     * shared chooser to `SHARED:RESISTANCE`.
+     *
+     * One step of [chosen] is not enough: a link can land on another chooser, which is exactly
+     * the shape real firmware uses. Ported from `MooshimeterDevice.getInputNode`
+     * (legacy-app MooshimeterDevice.java:138-148).
+     */
+    fun selected(path: String): ConfigNode? {
+        var current = node(path) ?: return null
+        repeat(MAX_LINK_HOPS) {
+            current = when (current.type) {
+                NodeType.LINK -> resolve(current) ?: return null
+                NodeType.CHOOSER ->
+                    current.children.getOrNull(current.value?.asInt ?: 0) ?: return null
+                else -> return current
+            }
+        }
+        MeterLog.current.e(TAG, "Gave up resolving $path; the tree links in a circle")
+        return null
+    }
+
+    fun selectedName(path: String): String? = selected(path)?.name
 
     /** Depth-first pre-order walk, same order as short-code assignment. */
     fun walk(action: (ConfigNode) -> Unit) {
@@ -166,6 +209,9 @@ class ConfigTree(root: ConfigNode = bootstrapRoot()) {
 
     companion object {
         private const val TAG = "ConfigTree"
+
+        /** A tree is not deep enough for legitimate chains; more than this means a cycle. */
+        private const val MAX_LINK_HOPS = 8
 
         /**
          * The minimal tree every firmware guarantees, used before the real one is downloaded.

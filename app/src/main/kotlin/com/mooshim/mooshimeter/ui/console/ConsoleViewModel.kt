@@ -162,18 +162,26 @@ class ConsoleViewModel(
             detail = "LOG:DELETE",
             answer = tree.node("LOG:DELETE") != null,
         ),
-        Probe(
-            question = "No LINK nodes in the tree",
-            detail = "The Java resolved LINK by name in one place and by value in another, so " +
-                "no LINK was ever reachable. If one appears here, that assumption is wrong",
-            answer = tree.countOf(NodeType.LINK) == 0,
-        ),
+        // LINK nodes carry no short code, so they never show up in the table below. This is the
+        // only place they are visible at all, which is why the failing case names them.
+        tree.pathsOf(NodeType.LINK).let { links ->
+            Probe(
+                question = "No LINK nodes in the tree",
+                detail = if (links.isEmpty()) {
+                    "The Java resolved LINK by name in one place and by value in another, so " +
+                        "no LINK was ever reachable"
+                } else {
+                    "This firmware has ${links.size}: ${links.joinToString(", ")}"
+                },
+                answer = links.isEmpty(),
+            )
+        },
     )
 
-    private fun ConfigTree.countOf(type: NodeType): Int {
-        var n = 0
-        walk { if (it.type == type) n++ }
-        return n
+    private fun ConfigTree.pathsOf(type: NodeType): List<String> {
+        val out = mutableListOf<String>()
+        walk { if (it.type == type) out += it.path }
+        return out
     }
 
     private companion object {

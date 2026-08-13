@@ -5,7 +5,9 @@ import com.mooshim.meter.model.MeterReading
 import com.mooshim.meter.model.TemperatureUnits
 import com.mooshim.meter.model.Thermocouple
 import com.mooshim.meter.protocol.MeterLink
+import com.mooshim.meter.protocol.ConfigNode
 import com.mooshim.meter.protocol.MeterLog
+import com.mooshim.meter.protocol.NodeType
 import com.mooshim.meter.protocol.NodeValue
 import com.mooshim.meter.protocol.TreeAttachResult
 import com.mooshim.meter.protocol.asFloat
@@ -234,6 +236,11 @@ class Mooshimeter(
 
     suspend fun setInput(channel: Channel, index: Int) {
         val input = _state.value.inputs[channel]?.getOrNull(index) ?: return
+        // Shared inputs first: point the shared chooser at the right input *before* aiming the
+        // channel at it, so the meter is never briefly measuring the previous shared selection.
+        if (input.sharedPath != null && input.sharedIndex != null) {
+            link.write(input.sharedPath, NodeValue.IntVal(input.sharedIndex))
+        }
         link.write("${channel.name}:MAPPING", NodeValue.IntVal(input.mappingIndex))
         analysisIndex(channel, input.analysis)?.let {
             link.write("${channel.name}:ANALYSIS", NodeValue.IntVal(it))
@@ -334,6 +341,12 @@ class Mooshimeter(
     /**
      * Builds the input list by reading the tree rather than hardcoding it, so an input the
      * firmware does not offer simply does not appear.
+     *
+     * A LINK child of `MAPPING` is expanded into the inputs it points at rather than listed as
+     * an input itself. Without that, real firmware offers a bare "SHARED" entry that measures
+     * nothing and resistance, diode and aux voltage are unreachable — which is exactly what a
+     * 2018 meter did on first contact. The simulator had duplicated those inputs under each
+     * channel and so never showed it.
      */
     private fun rebuildDescriptors() {
         val inputs = mutableMapOf<Channel, List<InputDescriptor>>()
@@ -342,25 +355,54 @@ class Mooshimeter(
             val descriptors = mutableListOf<InputDescriptor>()
 
             mapping.children.forEachIndexed { index, node ->
-                val units = unitsFor(node.name)
-                val ranges = RangeLabels.rangesOf(node, units)
-                // AC variants exist only where the firmware offers an RMS analysis.
-                val analyses = if (node.name in AC_CAPABLE) listOf("MEAN", "RMS") else listOf("MEAN")
-                for (analysis in analyses) {
-                    descriptors += InputDescriptor(
-                        name = displayName(node.name, analysis),
-                        mappingIndex = index,
-                        mappingName = node.name,
-                        analysis = analysis,
-                        units = units,
-                        shared = node.name in SHARED_INPUTS,
-                        ranges = ranges,
-                    )
+                if (node.type == NodeType.LINK) {
+                    val target = link.tree.resolve(node) ?: run {
+                        MeterLog.current.e("Mooshimeter", "LINK ${node.path} points nowhere")
+                        return@forEachIndexed
+                    }
+                    target.children.forEachIndexed { sharedIndex, sharedNode ->
+                        descriptors += describe(
+                            node = sharedNode,
+                            mappingIndex = index,
+                            shared = true,
+                            sharedPath = node.name,
+                            sharedIndex = sharedIndex,
+                        )
+                    }
+                } else {
+                    descriptors += describe(node, index, shared = false)
                 }
             }
             inputs[channel] = descriptors
         }
         _state.value = _state.value.copy(inputs = inputs)
+    }
+
+    /** One tree node turned into the one or two inputs it offers, DC and where valid AC. */
+    private fun describe(
+        node: ConfigNode,
+        mappingIndex: Int,
+        shared: Boolean,
+        sharedPath: String? = null,
+        sharedIndex: Int? = null,
+    ): List<InputDescriptor> {
+        val units = unitsFor(node.name)
+        val ranges = RangeLabels.rangesOf(node, units)
+        // AC variants exist only where the firmware offers an RMS analysis.
+        val analyses = if (node.name in AC_CAPABLE) listOf("MEAN", "RMS") else listOf("MEAN")
+        return analyses.map { analysis ->
+            InputDescriptor(
+                name = displayName(node.name, analysis),
+                mappingIndex = mappingIndex,
+                mappingName = node.name,
+                analysis = analysis,
+                units = units,
+                shared = shared,
+                ranges = ranges,
+                sharedPath = sharedPath,
+                sharedIndex = sharedIndex,
+            )
+        }
     }
 
     private fun refreshState() {
@@ -405,8 +447,17 @@ class Mooshimeter(
         val mappingIndex = link.tree.value("${channel.name}:MAPPING")?.asInt ?: 0
         val analysis = link.tree.chosenName("${channel.name}:ANALYSIS") ?: "MEAN"
         val list = _state.value.inputs[channel] ?: return 0
-        val match = list.indexOfFirst { it.mappingIndex == mappingIndex && it.analysis == analysis }
-        return if (match >= 0) match else list.indexOfFirst { it.mappingIndex == mappingIndex }.coerceAtLeast(0)
+
+        // Several descriptors can share a mapping index when it points at the shared subtree,
+        // so the shared chooser's own position is part of the identity.
+        fun matches(descriptor: InputDescriptor): Boolean {
+            if (descriptor.mappingIndex != mappingIndex) return false
+            val sharedPath = descriptor.sharedPath ?: return true
+            return descriptor.sharedIndex == (link.tree.value(sharedPath)?.asInt ?: 0)
+        }
+
+        val match = list.indexOfFirst { matches(it) && it.analysis == analysis }
+        return if (match >= 0) match else list.indexOfFirst { matches(it) }.coerceAtLeast(0)
     }
 
     private fun rangeMax(channel: Channel): Float {

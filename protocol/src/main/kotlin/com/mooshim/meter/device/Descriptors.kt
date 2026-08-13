@@ -18,6 +18,17 @@ data class InputDescriptor(
     val units: String,
     val shared: Boolean,
     val ranges: List<RangeDescriptor>,
+    /**
+     * Where a shared input lives.
+     *
+     * Both channels reach aux voltage, resistance and diode through one shared subtree, pointed
+     * at by a LINK under `CHx:MAPPING`. Selecting one is therefore two writes, not one: the
+     * channel's MAPPING has to pick the link, and the shared chooser has to pick the input.
+     * `MooshimeterDevice.makeInputDescriptor` kept the same pair of nodes (legacy-app
+     * MooshimeterDevice.java:167-180).
+     */
+    val sharedPath: String? = null,
+    val sharedIndex: Int? = null,
 ) {
     /** True for temperature inputs, which the meter reports in Kelvin. */
     val isTemperature: Boolean get() = units == "K"

@@ -11,8 +11,10 @@ import com.mooshim.meter.protocol.NodeType
  * meter is available, dump its tree at M3 and check the blob into test resources, after which
  * the simulator can replay the genuine article.
  *
- * Deliberately free of LINK nodes. The Java had two disagreeing LINK resolvers and one of them
- * would have thrown, which is strong evidence no real tree contains one.
+ * Shaped to match: `CH1:MAPPING` and `CH2:MAPPING` reach the aux-voltage, resistance and diode
+ * inputs through a LINK to one shared subtree, as a real 2018 meter does. An earlier version
+ * duplicated those inputs under each channel, which was tidier and wrong — it hid a bug that
+ * made half the meter's inputs unreachable on hardware.
  */
 object SimulatedTree {
 
@@ -36,15 +38,22 @@ object SimulatedTree {
     private fun input(name: String, ranges: List<String>) =
         plain(name, *ranges.map { plain(it) }.toTypedArray())
 
+    /**
+     * A pointer to somewhere else in the tree. Its own name is the target's path from the root
+     * (`ConfigTree.getChosen`, legacy-app ConfigTree.java:132-138).
+     */
+    private fun link(target: String) = ConfigNode(NodeType.LINK, target)
+
     private fun channel(name: String, primaryInput: String, primaryRanges: List<String>) = plain(
         name,
         chooser(
             "MAPPING",
             input(primaryInput, primaryRanges),
             input("TEMP", temperatureRanges),
-            input("AUX_V", auxVoltageRanges),
-            input("RESISTANCE", resistanceRanges),
-            input("DIODE", diodeRanges),
+            // Not the shared inputs themselves: real firmware puts one copy of them at the top
+            // of the tree and points both channels at it. Duplicating them here instead was
+            // what hid a bug that made resistance and diode unreachable on a real meter.
+            link("SHARED"),
         ),
         value(NodeType.VAL_U8, "RANGE_I"),
         chooser("ANALYSIS", plain("MEAN"), plain("RMS"), plain("BUFFER")),

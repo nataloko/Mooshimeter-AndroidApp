@@ -145,6 +145,15 @@ fun ConsoleScreen(
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace,
                         )
+                        // The type is not decoration: it is what decides how a value is packed
+                        // on the wire, and the only way to see at a glance whether a firmware
+                        // uses node kinds this app treats as unreachable.
+                        Text(
+                            node.type.name.removePrefix("VAL_"),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Text(
                             node.value,
                             style = MaterialTheme.typography.bodySmall,

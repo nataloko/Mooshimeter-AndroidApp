@@ -116,6 +116,8 @@ class FakeMeterTransport(
             // from the previous configuration.
             "CH1:MAPPING", "CH1:RANGE_I" -> refreshChannel("CH1")
             "CH2:MAPPING", "CH2:RANGE_I" -> refreshChannel("CH2")
+            // Both channels can be pointed at the shared subtree, so changing it moves both.
+            "SHARED" -> { refreshChannel("CH1"); refreshChannel("CH2") }
 
             "LOG:POLLDIR" -> if (value.asInt == 1) scope.launch { emitDirectory() }
             "LOG:STREAM:OFFSET" -> streamOffset = value.asInt ?: 0
@@ -271,7 +273,8 @@ class FakeMeterTransport(
      * something to react to.
      */
     private fun simulate(channel: String): Float {
-        val inputName = tree.chosen("$channel:MAPPING")?.name ?: return 0f
+        // Through the shared link and its chooser, not just one step.
+        val inputName = tree.selectedName("$channel:MAPPING") ?: return 0f
         val noise = (random.nextFloat() - 0.5f) * 2f
         val phase = sin(2 * PI * elapsedSeconds / WAVE_PERIOD_SECONDS).toFloat()
 

@@ -2,6 +2,7 @@ package com.mooshim.meter.sim
 
 import com.mooshim.meter.protocol.InMemoryTreeCache
 import com.mooshim.meter.protocol.MeterLink
+import com.mooshim.meter.protocol.NodeType
 import com.mooshim.meter.protocol.NodeValue
 import com.mooshim.meter.protocol.TreeAttachResult
 import com.mooshim.meter.protocol.TreeSource
@@ -60,7 +61,13 @@ class SimulatedMeterTest {
         // The phone's tree now matches the meter's.
         assertNotNull(link.tree.node("CH1:VALUE"))
         assertNotNull(link.tree.node("SAMPLING:RATE"))
-        assertNotNull(link.tree.node("CH1:MAPPING:RESISTANCE"))
+        // Resistance is not under the channel: real firmware keeps one shared copy at the top
+        // of the tree and points each channel at it with a LINK, whose own name is the target.
+        val shared = link.tree.node("CH1:MAPPING:SHARED")
+        assertNotNull(shared)
+        assertEquals(NodeType.LINK, shared!!.type)
+        assertEquals(link.tree.node("SHARED"), link.tree.resolve(shared))
+        assertNotNull(link.tree.node("SHARED:RESISTANCE"))
 
     }
 
@@ -172,9 +179,12 @@ class SimulatedMeterTest {
             val (link, transport) = harness()
             link.attachTree()
 
-            // CH1 index 3 is RESISTANCE in the simulated tree.
-            link.write("CH1:MAPPING", NodeValue.IntVal(3))
-            assertEquals("RESISTANCE", link.tree.chosenName("CH1:MAPPING"))
+            // Two writes, as real firmware needs: aim CH1 at the shared subtree (index 2,
+            // the LINK), then aim the shared chooser at resistance (index 1).
+            link.write("SHARED", NodeValue.IntVal(1))
+            link.write("CH1:MAPPING", NodeValue.IntVal(2))
+            assertEquals("SHARED", link.tree.chosenName("CH1:MAPPING"))
+            assertEquals("RESISTANCE", link.tree.selectedName("CH1:MAPPING"))
 
             link.write("SAMPLING:TRIGGER", NodeValue.IntVal(2), awaitEcho = false)
 
