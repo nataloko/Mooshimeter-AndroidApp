@@ -77,6 +77,9 @@ class MeterLogs(
     private var sink: LogSink? = null
     private var listener: Job? = null
 
+    /** The sampling trigger to put back once a download finishes. Null when not downloading. */
+    private var samplingToRestore: Int? = null
+
     private class PartialEntry(val index: Int, var endTimeUtc: Int? = null, var bytes: Int? = null)
 
     /** Begins following the log notifications. Idempotent. */
@@ -93,6 +96,7 @@ class MeterLogs(
                     INFO_END_TIME -> pending?.endTimeUtc = update.value.asInt
                     INFO_N_BYTES -> onBytes(update.value)
                     STREAM_DATA -> onData(update.value)
+                    else -> Unit
                 }
             }
         }
@@ -101,6 +105,10 @@ class MeterLogs(
     fun stop() {
         listener?.cancel()
         listener = null
+        // Deliberately not resuming sampling here: stop() runs as the session is torn down, so
+        // there is no link left to write to. A download abandoned by disconnecting leaves the
+        // meter paused, which the next connect corrects.
+        samplingToRestore = null
         closeSink()
     }
 
@@ -142,6 +150,7 @@ class MeterLogs(
         }
 
         _download.value = LogDownloadState(entry, already)
+        pauseSampling()
         link.write(STREAM_OFFSET, NodeValue.IntVal(already.toInt()), awaitEcho = false)
         link.write(STREAM_INDEX, NodeValue.IntVal(entry.index), awaitEcho = false)
     }
@@ -150,8 +159,32 @@ class MeterLogs(
     suspend fun cancel() {
         val current = _download.value ?: return
         link.write(STREAM_INDEX, NodeValue.IntVal(CANCEL_INDEX), awaitEcho = false)
+        resumeSampling()
         _download.value = current.copy(cancelled = true)
         closeSink()
+    }
+
+    /**
+     * Stops the sample stream for the duration of a download, and puts it back afterwards.
+     *
+     * Not an optimisation — a correctness requirement. A value larger than 19 bytes is sent as
+     * a first packet carrying the node's short code followed by continuation packets that carry
+     * no code at all, so there is no way to tell a continuation of the log blob from a sample
+     * notification that arrived in the middle of it. A real meter does interleave them: a log
+     * downloaded while streaming came back with 24-bit ADC samples spliced into the CSV text
+     * (`be fb ff` where "4.8" should have been), at exactly the right length to keep the file
+     * size correct and hide the damage. Paused, the same file arrives byte-clean.
+     */
+    private suspend fun pauseSampling() {
+        if (samplingToRestore != null) return
+        samplingToRestore = link.tree.value(SAMPLING_TRIGGER)?.asInt ?: return
+        link.write(SAMPLING_TRIGGER, NodeValue.IntVal(TRIGGER_OFF), awaitEcho = false)
+    }
+
+    private suspend fun resumeSampling() {
+        val previous = samplingToRestore ?: return
+        samplingToRestore = null
+        link.write(SAMPLING_TRIGGER, NodeValue.IntVal(previous), awaitEcho = false)
     }
 
     suspend fun delete(entry: LogEntry) {
@@ -180,7 +213,7 @@ class MeterLogs(
         pending = null
     }
 
-    private fun onData(value: NodeValue) {
+    private suspend fun onData(value: NodeValue) {
         val bytes = value.asBytes ?: return
         val current = _download.value ?: return
         val target = sink ?: return
@@ -192,6 +225,7 @@ class MeterLogs(
         _download.value = current.copy(bytesWritten = written, finished = done)
         if (done) {
             MeterLog.current.d(TAG, "Log ${current.entry.index} complete at $written bytes")
+            resumeSampling()
             closeSink()
         }
     }
@@ -215,6 +249,9 @@ class MeterLogs(
 
         /** v1.0.55 cancels by writing -1, which is why STREAM:INDEX must be a signed type. */
         const val CANCEL_INDEX = -1
+
+        const val SAMPLING_TRIGGER = "SAMPLING:TRIGGER"
+        const val TRIGGER_OFF = 0
 
         val DIRECTORY_NODES = listOf(INFO_INDEX, INFO_END_TIME, INFO_N_BYTES)
 

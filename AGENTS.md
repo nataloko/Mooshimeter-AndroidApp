@@ -17,9 +17,7 @@ Work happens on `rewrite-kotlin-compose`. `master` is the untouched 2019 upstrea
 The plan and milestone list live at `~/.claude/plans/nifty-cuddling-meteor.md`. Every milestone
 is written, and everything up to and including the live sample stream, graphing and autorange
 has now been exercised against a real meter — see "Answered on hardware". Still unverified on
-hardware: the **log directory and download** (the meter tested had no SD card, so only the node
-names are confirmed), the continuity buzzer, and a value-for-value comparison against the
-vendor's app. Say which is which plainly rather than implying otherwise.
+hardware: the continuity buzzer, and a value-for-value comparison against the vendor's app. Say which is which plainly rather than implying otherwise.
 
 **The protocol console is the first thing to open on a real meter.** Connect, tap `{}` on the
 meter screen: it prints the node table and answers, on sight, whether this firmware carries the
@@ -120,14 +118,20 @@ rule, and the whole input list. Two bugs only hardware could show, both now fixe
   unreachable. `SimulatedTree` now has the same shape — it had duplicated the shared inputs
   under each channel, which was tidier and hid the bug.
 
-**Unresolved:** on first contact the meter would not stream — `SAMPLING:TRIGGER` read back 2,
+**The log directory and download work on real hardware**, with a card fitted: `LOG:POLLDIR`
+returns the ordered `INFO:` triples, files download to the exact `N_BYTES` the meter reported,
+and the CSV is byte-clean once sampling is paused (see "The log protocol"). The card is mounted
+at boot, so one inserted after power-up reads as `NO MEDIA` until the meter is restarted.
+
+**Resolved, cause unproven:** on first contact the meter would not stream — `SAMPLING:TRIGGER` read back 2,
 both channels on MEAN, and over 75 s it pushed `BAT_V` and `LOG:STATUS` on its own timer but
 never a single `CH1:VALUE`. Opening the vendor's Play Store app once cleared it, after which
 this app streams at ~8 Hz and has kept streaming through trigger cycling, a zeroed clock and
 input changes. Ruled out as the cause: the clock (`TIME_UTC`, which the vendor app sets and this
 app does not), the trigger value, the analysis mode and the channel mapping. The likeliest
 remaining explanation is that the meter was left stalled by the repeated unclean disconnects
-from the missing heartbeat. **Not reproduced since.** If it recurs, the console's notification
+from the missing heartbeat. **A power-cycled meter streams to this app alone, with the vendor
+app never opened**, so the app is not at fault. Not reproduced since the heartbeat landed. If it recurs, the console's notification
 breakdown is the tool: it names every node the meter pushes, which is the only way to tell a
 streaming meter from one that merely answers reads when the measured value is steady.
 
@@ -192,7 +196,17 @@ it is verified against a physical meter.**
 | Cancel | write `LOG:STREAM:INDEX -1` |
 | Delete | write `LOG:DELETE <n>` |
 
-Three things about it are easy to get wrong:
+**Sampling must be paused for the duration of a download.** This is the one part of the log
+protocol the wire format cannot survive on its own, and it corrupts data silently. A value over
+19 bytes is sent as a first packet carrying the node's short code followed by continuation
+packets carrying *no code at all*, so a sample notification arriving mid-blob is
+indistinguishable from more log data. A real meter does interleave them: a 183-byte log
+downloaded while streaming came back the right size with 24-bit ADC samples spliced into the
+CSV — `,-<be fb ff>84864E-05` where `,-2.884864E-05` belonged. `MeterLogs` now writes
+`SAMPLING:TRIGGER 0` before `LOG:STREAM:INDEX` and restores the previous value on completion or
+cancel. Verified both ways on hardware, on the same file.
+
+Three further things about it are easy to get wrong:
 
 - **The triple is ordered.** `INDEX` *creates* the directory entry and the other two fill in the
   one it created (`MooshimeterDevice$25-$27`). Reordering silently attaches a size to the wrong

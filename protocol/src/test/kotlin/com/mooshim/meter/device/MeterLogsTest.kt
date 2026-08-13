@@ -1,6 +1,7 @@
 package com.mooshim.meter.device
 
 import com.mooshim.meter.protocol.MeterLink
+import com.mooshim.meter.protocol.asInt
 import com.mooshim.meter.sim.FakeMeterTransport
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -163,6 +164,47 @@ class MeterLogsTest {
                 },
             )
         }
+
+    /**
+     * The one thing about downloading that the wire format cannot survive on its own: a value
+     * over 19 bytes continues in packets that carry no node code, so a sample notification
+     * landing mid-blob is indistinguishable from more log data. A real meter interleaves them
+     * and splices ADC samples into the CSV. Sampling therefore has to stop for the duration.
+     */
+    @Test
+    fun `a download pauses sampling and restores it afterwards`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (link, transport, logs) = harness()
+            link.write("SAMPLING:TRIGGER", com.mooshim.meter.protocol.NodeValue.IntVal(2))
+            logs.poll()
+            val entry = logs.directory.value.first()
+            transport.requestLog.clear()
+
+            logs.download(entry, MemorySink())
+            val pausedBeforeStreaming = transport.requestLog
+                .indexOfFirst { it == "WRITE SAMPLING:TRIGGER = IntVal(value=0)" }
+            val streamStarted = transport.requestLog
+                .indexOfFirst { it.startsWith("WRITE LOG:STREAM:INDEX") }
+            assertTrue("sampling must stop first, got ${'$'}{transport.requestLog}",
+                pausedBeforeStreaming in 0 until streamStarted)
+
+            delay(SETTLE_MILLIS)
+            assertTrue(logs.download.value!!.finished)
+            assertEquals("streaming must be put back", 2, link.tree.value("SAMPLING:TRIGGER")?.asInt)
+        }
+
+    @Test
+    fun `cancelling also restores sampling`() = runTest(UnconfinedTestDispatcher()) {
+        val (link, _, logs) = harness()
+        link.write("SAMPLING:TRIGGER", com.mooshim.meter.protocol.NodeValue.IntVal(2))
+        logs.poll()
+
+        logs.download(logs.directory.value.maxBy { it.bytes }, MemorySink())
+        delay(20)
+        logs.cancel()
+
+        assertEquals(2, link.tree.value("SAMPLING:TRIGGER")?.asInt)
+    }
 
     @Test
     fun `deleting removes the file from the meter`() = runTest(UnconfinedTestDispatcher()) {
