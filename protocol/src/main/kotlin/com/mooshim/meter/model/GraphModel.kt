@@ -192,3 +192,46 @@ object GraphWindow {
     private const val MIN_ZOOM_STEP = 0.1f
     private const val MAX_ZOOM_STEP = 10f
 }
+
+/**
+ * Axis tick labels.
+ *
+ * One SI prefix is chosen for the whole axis from its span, not per tick, so the numbers down
+ * an axis stay directly comparable. Without this an out-of-range resistance trace labels its
+ * axis "15166957568Ω", which is both unreadable and wide enough to collide with the plot —
+ * seen on a real meter with open probes on the 10 MΩ range.
+ */
+object AxisFormat {
+    private val PREFIXES = arrayOf("p", "n", "μ", "m", "", "k", "M", "G", "T")
+
+    /** Index of the empty prefix, i.e. a scale of 1. */
+    private const val UNITY = 4
+
+    fun tick(value: Float, span: Float, divisions: Int = 4): String {
+        if (!value.isFinite()) return "—"
+        if (!span.isFinite() || span <= 0f) return "%.2f".format(value)
+
+        var scale = 1f
+        var index = UNITY
+        while (span / scale >= 1000f && index < PREFIXES.lastIndex) {
+            scale *= 1000f
+            index++
+        }
+        while (span / scale < 1f && index > 0) {
+            scale /= 1000f
+            index--
+        }
+
+        val step = span / scale / divisions
+        val decimals = when {
+            step >= 10f -> 0
+            step >= 1f -> 1
+            step >= 0.1f -> 2
+            else -> 3
+        }
+        val scaled = value / scale
+        // Avoid rendering "-0.00" for a tick that is zero to within the step.
+        val shown = if (kotlin.math.abs(scaled) < step / 1000f) 0f else scaled
+        return "%.${decimals}f".format(shown) + PREFIXES[index]
+    }
+}

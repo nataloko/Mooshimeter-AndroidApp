@@ -42,6 +42,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mooshim.meter.model.AxisFormat
 import com.mooshim.meter.model.ChannelDisplayMode
 import com.mooshim.meter.model.GraphChannel
 import com.mooshim.meter.model.GraphSeries
@@ -289,7 +290,7 @@ private fun DrawScope.drawYAxis(
     for (i in 0..GRID_ROWS) {
         val fraction = i.toFloat() / GRID_ROWS
         val value = viewport.top - viewport.height * fraction
-        val label = formatAxisValue(value, viewport.height) + units
+        val label = AxisFormat.tick(value, viewport.height, GRID_ROWS) + units
         val measured = textMeasurer.measure(label, TextStyle(fontSize = 10.sp))
         val yPos = (size.height * fraction - measured.size.height / 2f)
             .coerceIn(0f, size.height - measured.size.height)
@@ -335,19 +336,6 @@ private fun DrawScope.drawXy(
 }
 
 /** Enough decimal places to distinguish neighbouring gridlines, and no more. */
-private fun formatAxisValue(value: Float, span: Float): String {
-    val step = span / GRID_ROWS
-    val decimals = when {
-        step >= 10f -> 0
-        step >= 1f -> 1
-        step >= 0.1f -> 2
-        step >= 0.01f -> 3
-        else -> 4
-    }
-    // Avoid rendering "-0.00".
-    val shown = if (abs(value) < step / 1000f) 0f else value
-    return "%.${decimals}f".format(shown)
-}
 
 // ---- Controls ----
 

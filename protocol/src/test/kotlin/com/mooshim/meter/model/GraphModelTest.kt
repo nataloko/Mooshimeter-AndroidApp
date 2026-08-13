@@ -184,3 +184,46 @@ class ViewportTest {
         assertTrue(atZero.height > 0f)
     }
 }
+
+class AxisFormatTest {
+
+    @Test
+    fun `an ordinary span needs no prefix`() {
+        assertEquals("1.50", AxisFormat.tick(1.5f, 2f))
+        assertEquals("0.00", AxisFormat.tick(0f, 2f))
+    }
+
+    /** The case a real meter produced: open probes on the 10 MOhm range. */
+    @Test
+    fun `a huge span is scaled rather than printed in full`() {
+        val label = AxisFormat.tick(15_166_957_568f, 22_140_880_384f)
+        assertEquals("15.2G", label)
+        assertTrue("labels must stay short, got '$label'", label.length <= 7)
+    }
+
+    @Test
+    fun `a tiny span uses a small prefix`() {
+        assertEquals("1.50m", AxisFormat.tick(0.0015f, 0.002f))
+        // A 4 microvolt span steps by 1, so one decimal is the readable choice.
+        assertEquals("2.0μ", AxisFormat.tick(0.000002f, 0.000004f))
+    }
+
+    /** Every tick on one axis shares a prefix, or the numbers cannot be compared by eye. */
+    @Test
+    fun `all ticks on an axis share one prefix`() {
+        val span = 4000f
+        val suffixes = (0..4).map { i ->
+            AxisFormat.tick(span * i / 4f, span).dropWhile { it.isDigit() || it == '.' || it == '-' }
+        }
+        assertEquals(1, suffixes.distinct().size)
+        assertEquals("k", suffixes.first())
+    }
+
+    @Test
+    fun `a degenerate or infinite input does not produce garbage`() {
+        assertEquals("—", AxisFormat.tick(Float.NaN, 1f))
+        assertEquals("—", AxisFormat.tick(Float.POSITIVE_INFINITY, 1f))
+        // A flat trace has zero span; it must still print the value it is flat at.
+        assertEquals("0.50", AxisFormat.tick(0.5f, 0f))
+    }
+}
