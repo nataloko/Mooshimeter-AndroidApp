@@ -1,3 +1,5 @@
+import java.util.Properties
+
 // AGP 9 ships built-in Kotlin support; applying org.jetbrains.kotlin.android alongside it
 // is an error. See https://kotl.in/gradle/agp-built-in-kotlin
 plugins {
@@ -12,9 +14,33 @@ val gitCommitCount: Provider<Int> = providers.exec {
     isIgnoreExitValue = true
 }.standardOutput.asText.map { it.trim().toIntOrNull() ?: 1 }
 
+// Release signing, from a properties file that is not in git (see .gitignore). Absent on a
+// machine without the key, in which case the release build simply comes out unsigned rather
+// than failing — a contributor should be able to build it without holding the release key.
+val keystoreProperties = rootProject.file("keystore.properties").takeIf { it.exists() }?.let {
+    Properties().apply { it.inputStream().use(::load) }
+}
+
 android {
     namespace = "com.mooshim.mooshimeter"
     compileSdk = 37
+
+    signingConfigs {
+        keystoreProperties?.let { props ->
+            create("release") {
+                storeFile = rootProject.file(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+                // v1 is pointless above API 24 and this app is minSdk 31. v3 is worth having
+                // even though nothing verifies it here: it is what makes rotating the signing
+                // key possible later without orphaning every installed copy.
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
 
     defaultConfig {
         // Deliberately NOT com.mooshim.mooshimeter: the vendor's shipping v1.0.55 is signed
@@ -40,6 +66,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // Never the debug signing config: a release signed with the debug key would be
+            // installable and look legitimate while being signed by a key everyone has.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
