@@ -183,10 +183,14 @@ Each has a test that fails loudly and a comment explaining why.
   string; it only round-trips if both ends agree it is signed.
 - A partially-arrived value must be **left in the buffer**, not discarded — that is how
   multi-packet strings and blobs reassemble.
-- **A `REBOOT` write is never acknowledged.** The meter acts on the byte before it could answer
-  it, so `Mooshimeter.writeReboot` passes `awaitEcho = false`. Await it and every reboot costs
-  the full 2 s timeout and logs "the meter did not answer" for a command that worked. Same for
-  shipping mode: it is choice 1 of the same node.
+- **A `REBOOT` write is not awaited.** A meter that acts on the byte is gone before it could
+  answer, so `Mooshimeter.writeReboot` passes `awaitEcho = false`: await it and every reboot
+  costs the full 2 s timeout and logs "the meter did not answer" for a command that worked. Do
+  not read that as "the write is never acknowledged" — a 2018 meter echoed `REBOOT 0` straight
+  back and carried on streaming, which is how we know it had not rebooted.
+- **A CHOOSER's value is an index into its children, and the names are firmware's to choose.**
+  `REBOOT` is `NORMAL`/`SHIPMODE` on 2018 firmware; the Java hardcoded `REBOOT 1` for shipping
+  mode and never recorded a name. `Mooshimeter.rebootChoice` resolves the index by name.
 
 One conclusion in the original plan was simply wrong, and hardware is why: it argued from two
 disagreeing LINK resolvers that no real tree contains a LINK. Treat plan claims about firmware

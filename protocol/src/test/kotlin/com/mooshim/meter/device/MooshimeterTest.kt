@@ -361,4 +361,34 @@ class MooshimeterTest {
             assertEquals(false, meter.reboot())
             assertTrue(transport.requestLog.none { it.startsWith("WRITE REBOOT") })
         }
+
+    /**
+     * The value is an index into the chooser's children, so which number hibernates the meter is
+     * firmware's to decide, not a constant. Against a tree that lists SHIPMODE first, the Java's
+     * hardcoded 1 would reboot a meter the user asked to hibernate — so resolve by name.
+     */
+    @Test
+    fun `shipping mode follows the child name, not the Java's index`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val root = SimulatedTree.root()
+            val reversed = ConfigNode(
+                root.type,
+                root.name,
+                root.children.map {
+                    if (it.name != Mooshimeter.REBOOT) it
+                    else ConfigNode(it.type, it.name, it.children.reversed())
+                },
+            )
+            val transport = FakeMeterTransport(backgroundScope, root = reversed, replyDelayMillis = 0)
+            val link = MeterLink(transport, backgroundScope, cache = InMemoryTreeCache())
+            link.start()
+            val meter = Mooshimeter(link, backgroundScope)
+            assertTrue(meter.initialize() is TreeAttachResult.Success)
+
+            assertTrue(meter.enterShippingMode())
+            assertTrue(
+                transport.requestLog.toString(),
+                transport.requestLog.contains("WRITE REBOOT = IntVal(value=0)"),
+            )
+        }
 }

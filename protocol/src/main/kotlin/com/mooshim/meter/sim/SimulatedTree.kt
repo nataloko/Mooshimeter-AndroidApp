@@ -76,7 +76,8 @@ object SimulatedTree {
         value(NodeType.VAL_STR, "NAME"),
         value(NodeType.VAL_U32, "TIME_UTC"),
         value(NodeType.VAL_FLT, "BAT_V"),
-        chooser("REBOOT", plain("NORMAL"), plain("SHIPPING")),
+        // SHIPMODE, not the SHIPPING this once guessed: the names are read off a real 2018 meter.
+        chooser("REBOOT", plain("NORMAL"), plain("SHIPMODE")),
         plain(
             "SAMPLING",
             chooser(

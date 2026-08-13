@@ -323,7 +323,7 @@ class Mooshimeter(
      * Restarts the meter. The link drops immediately and the meter comes back advertising a few
      * seconds later. `MooshimeterDevice.reboot` (legacy-app MooshimeterDevice.java:571-573).
      */
-    suspend fun reboot(): Boolean = writeReboot(REBOOT_NORMAL)
+    suspend fun reboot(): Boolean = writeReboot(rebootChoice(REBOOT_NORMAL_NAMES, REBOOT_NORMAL))
 
     /**
      * Hibernates the meter and switches its radio off, so it stops advertising and cannot be
@@ -333,14 +333,34 @@ class Mooshimeter(
      * This is what to do before storing or posting a meter: the radio is what flattens the
      * cells while it sits in a drawer.
      */
-    suspend fun enterShippingMode(): Boolean = writeReboot(REBOOT_SHIPPING)
+    suspend fun enterShippingMode(): Boolean =
+        writeReboot(rebootChoice(REBOOT_SHIPPING_NAMES, REBOOT_SHIPPING))
 
     /**
-     * Both commands are one write to the same chooser, and **neither is ever acknowledged**:
-     * the meter acts on the byte before it could answer it. So this must not wait for the echo.
-     * Waiting would spend the full 2 s timeout and log "the meter did not answer" for a command
-     * that in fact worked perfectly — and it would delay tearing the link down by two seconds,
-     * with the meter already gone.
+     * A CHOOSER's value is the *index* of the chosen child, so which number means "shipping
+     * mode" is a property of the firmware, not a constant. The 2016 Java hardcoded 0 and 1
+     * (MooshimeterDevice.java:571-577) and never recorded what it was choosing between; on the
+     * 2018 firmware here the children are `NORMAL` and `SHIPMODE`, a name that appears nowhere
+     * in the Java. So resolve the index by name, and fall back to the Java's constant only when
+     * no name matches — that leaves unknown firmware no worse off than the legacy app was.
+     */
+    private fun rebootChoice(names: List<String>, fallback: Int): Int {
+        val node = link.tree.node(REBOOT) ?: return fallback
+        names.forEach { name -> node.child(name)?.let { return it.indexInParent } }
+        MeterLog.current.w(
+            "Mooshimeter",
+            "$REBOOT has no child named ${names.joinToString("/")} — falling back to index " +
+                "$fallback. Its children are: ${node.children.joinToString { it.name }}",
+        )
+        return fallback
+    }
+
+    /**
+     * The write is not awaited. A reboot tears the link down as the meter acts on the byte, so
+     * awaiting the echo would spend the full 2 s timeout and log "the meter did not answer" for
+     * a command that worked — and delay tearing the link down by two seconds with the meter
+     * already gone. (A meter that *doesn't* act, as when shipping mode fails, does echo the
+     * write back; the echo is simply not worth waiting for either way.)
      */
     private suspend fun writeReboot(choice: Int): Boolean {
         if (!canReboot) {
@@ -572,12 +592,16 @@ class Mooshimeter(
         const val PCB_VERSION = "PCB_VERSION"
 
         /**
-         * The reboot chooser: 0 restarts, 1 hibernates. The Java sent these as the command
-         * strings "REBOOT 0" and "REBOOT 1" (MooshimeterDevice.java:571-577).
+         * The reboot chooser. The Java sent the command strings "REBOOT 0" and "REBOOT 1"
+         * (MooshimeterDevice.java:571-577); these indices are only the fallback now, see
+         * [rebootChoice]. `SHIPMODE` is what 2018 firmware calls the second choice — the
+         * `SHIPPING` spelling is the Java's assumption, kept in case older firmware uses it.
          */
         const val REBOOT = "REBOOT"
         private const val REBOOT_NORMAL = 0
         private const val REBOOT_SHIPPING = 1
+        private val REBOOT_NORMAL_NAMES = listOf("NORMAL")
+        private val REBOOT_SHIPPING_NAMES = listOf("SHIPMODE", "SHIPPING")
 
         /**
          * Half the meter's 20 s patience, so one lost packet does not cost the link.
