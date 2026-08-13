@@ -1,5 +1,6 @@
 package com.mooshim.mooshimeter.ui.console
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -19,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -99,13 +102,23 @@ fun ConsoleScreen(
                 ),
             )
 
-            OutlinedTextField(
-                value = state.filter,
-                onValueChange = viewModel::setFilter,
-                label = { Text("Filter nodes") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = state.filter,
+                    onValueChange = viewModel::setFilter,
+                    label = { Text("Filter nodes") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                // The node table is keyed by short code, so PLAIN and LINK nodes — including
+                // every choice under a CHOOSER — are missing from it entirely. This shows them.
+                TextButton(onClick = viewModel::toggleTree) {
+                    Text(if (state.showTree) "TABLE" else "TREE")
+                }
+            }
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -121,6 +134,19 @@ fun ConsoleScreen(
                         )
                     }
                     item { HorizontalDivider() }
+                }
+
+                if (state.showTree) {
+                    item {
+                        Text(
+                            state.tree,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            softWrap = false,
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        )
+                    }
+                    return@LazyColumn
                 }
 
                 items(state.probes) { probe -> ProbeRow(probe) }

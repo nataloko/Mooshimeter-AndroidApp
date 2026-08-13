@@ -35,6 +35,17 @@ data class ConsoleUiState(
     val filter: String = "",
     val probes: List<Probe> = emptyList(),
     val history: List<ConsoleEntry> = emptyList(),
+    /**
+     * The whole tree, indented, including the PLAIN and LINK nodes the table below cannot show.
+     *
+     * Those nodes carry no short code, so they never appear in a code-keyed listing — and a
+     * CHOOSER's children are exactly such nodes. That gap is not academic: writing to a chooser
+     * means writing a child *index*, so without this there is no way to see what index means
+     * what on the firmware in front of you. It is what showed the meter's REBOOT chooser names
+     * its second choice SHIPMODE, not the SHIPPING the old app assumed.
+     */
+    val tree: String = "",
+    val showTree: Boolean = false,
     val busy: Boolean = false,
     /** Notifications decoded since this screen opened, and the recent rate. */
     val notifications: Int = 0,
@@ -99,6 +110,11 @@ class ConsoleViewModel(
         refresh()
     }
 
+    fun toggleTree() {
+        _state.value = _state.value.copy(showTree = !_state.value.showTree)
+        refresh()
+    }
+
     /** Runs one command line, e.g. `CH1:RANGE_I 2` to write or `CH1:RANGE_I` to read. */
     fun run(commandLine: String) {
         val link = session?.meter?.link ?: return
@@ -132,6 +148,9 @@ class ConsoleViewModel(
             summary = summarise(tree),
             nodes = rows,
             probes = probe(tree),
+            // Only while it is on screen: describe() walks the whole tree, and refresh() runs
+            // on every notification, which is several times a second while streaming.
+            tree = if (_state.value.showTree) tree.describe() else "",
         )
     }
 
