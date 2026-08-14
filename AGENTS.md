@@ -17,10 +17,10 @@ fork; `upstream` is `mooshim/Mooshimeter-AndroidApp`, which is why **every `gh` 
 repo needs an explicit `--repo nataloko/Mooshimeter-AndroidApp`** or it addresses the vendor's.
 
 The plan and milestone list live at `~/.claude/plans/nifty-cuddling-meteor.md`. Every milestone
-is written, and everything up to and including the live sample stream, graphing and autorange
-has now been exercised against a real meter — see "Answered on hardware". The one thing still unverified on
-hardware is a value-for-value comparison against the vendor's app. Say which is which plainly
-rather than implying otherwise.
+is written, and every one has now been exercised against a real meter — including the
+side-by-side comparison against the vendor's app that M5 turns on. See "Answered on hardware".
+Anything added from here starts unverified again: say which is which plainly rather than
+implying otherwise.
 
 **The protocol console is the first thing to open on a real meter.** Connect, tap `{}` on the
 meter screen: it prints the node table and answers, on sight, whether this firmware carries the
@@ -123,7 +123,15 @@ Each of these fails silently or crashes only on a device, never in a unit test.
 
 Verified against a real meter (`Mooshimeter-BS`, PCB 8, firmware 2018-03-28): scan, connect,
 tree handshake (41 nodes, CRC `e9b18bb4`), live sample stream, autorange, the OUT OF RANGE
-rule, the whole input list, and the continuity buzzer. Two bugs only hardware could show, both now fixed and tested:
+rule, the whole input list, and the continuity buzzer.
+
+**The readings agree with the vendor's app.** Known voltages, currents and resistances read the
+same in this app and in v1.0.55 on the same meter (2026-08-14) — the M5 side-by-side comparison,
+and the last thing on the plan that hardware had not answered. It covers the three inputs a
+reference is easy to come by for; diode, aux voltage and internal temperature were not part of
+it, so they remain verified as *working* but not as *agreeing*.
+
+Two bugs only hardware could show, both now fixed and tested:
 
 - **The meter hangs up without a heartbeat.** It drops the link after ~20 s of silence from the
   phone; first contact disconnected at 32 s with status 19. `Mooshimeter.startHeartbeat` reads
