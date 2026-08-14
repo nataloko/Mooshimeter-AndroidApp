@@ -1,7 +1,7 @@
 [versions]
 # App version name. versionCode is derived from the git commit count in app/build.gradle.kts;
 # nothing here is ever rewritten by the build.
-appVersion = "2.1.0"
+appVersion = "2.2.0"
 
 # Pinned to AGP 9.3.x deliberately: AGP 10.0.0-alpha01 raises the minimum JDK to 21,
 # and this machine runs JDK 17. See AndroidPluginBaseServices.minRequiredJavaVersion.
