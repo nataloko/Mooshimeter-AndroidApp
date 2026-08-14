@@ -189,8 +189,16 @@ Each has a test that fails loudly and a comment explaining why.
   not read that as "the write is never acknowledged" — a 2018 meter echoed `REBOOT 0` straight
   back and carried on streaming, which is how we know it had not rebooted.
 - **A CHOOSER's value is an index into its children, and the names are firmware's to choose.**
-  `REBOOT` is `NORMAL`/`SHIPMODE` on 2018 firmware; the Java hardcoded `REBOOT 1` for shipping
-  mode and never recorded a name. `Mooshimeter.rebootChoice` resolves the index by name.
+  `REBOOT` is `NORMAL`(0)/`SHIPMODE`(1) on 2018 firmware; the Java hardcoded `REBOOT 1` for
+  shipping mode and never recorded a name. `Mooshimeter.rebootChoice` resolves the index by name.
+- **2018 firmware ignores `REBOOT` entirely — neither choice does anything.** Confirmed on a
+  real meter (PCB 8, 2018-03-28, tree CRC `e9b18bb4`) on 2026-08-14: writing 0 or 1 is accepted,
+  stored, echoed, and *notified back* — the tree then reads `REBOOT = IntVal(value=1)` — and the
+  meter keeps streaming. It does not restart, does not hibernate, and does not act on the value
+  when the link drops or after five minutes disconnected; it still advertises. The vendor's own
+  Play Store app fails identically, so this is firmware, not us. **Do not "fix" shipping mode by
+  changing what the app writes — the write is already correct.** The app's own index resolution
+  is right too; the open question is only whether the UI should keep claiming success.
 
 One conclusion in the original plan was simply wrong, and hardware is why: it argued from two
 disagreeing LINK resolvers that no real tree contains a LINK. Treat plan claims about firmware
