@@ -109,6 +109,12 @@ Each of these fails silently or crashes only on a device, never in a unit test.
   on by default, in the meter screen's bar. Do not "fix" the usage back without also solving
   that. Verify with `adb shell dumpsys audio | grep piid` — the track should read
   `usage=USAGE_MEDIA`, and `state:` should stay `stopped` for a full continuity cycle when muted.
+- **The meter screen has two layouts, and adding a row to the wrong one hides the readings.** A
+  `Column` gives its fixed-height children their height first and splits what is left between the
+  weighted ones, so on a phone in landscape — about 310dp under the bar — the control rows kept
+  theirs and both readings were squeezed to nothing. `MeterScreen` picks `ShortLayout` below 480dp
+  of height and puts the channels side by side. Any new control row has to earn its place in both.
+  Rotate the phone after touching that screen; nothing else catches it.
 - **`ScanRecord.getBytes()` can exceed 31 bytes.** It hands back the advertisement *and* the
   scan response concatenated, so a record reaches 62. Any parser bound to 31 is wrong; there is
   a test pinned to a 32-byte record captured off the air.
