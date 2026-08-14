@@ -1,22 +1,18 @@
 package com.mooshim.meter.device
 
-import com.mooshim.meter.protocol.ConfigNode
 import com.mooshim.meter.protocol.InMemoryTreeCache
 import com.mooshim.meter.protocol.MeterLink
 import com.mooshim.meter.protocol.TreeAttachResult
 import com.mooshim.meter.protocol.asFloat
 import com.mooshim.meter.sim.FakeMeterTransport
-import com.mooshim.meter.sim.SimulatedTree
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -285,110 +281,5 @@ class MooshimeterTest {
             assertNotNull(meter.state.value.batteryVolts)
             // 2.95 V on a 2.0..3.0 span is most of the way full.
             assertTrue(meter.state.value.batteryFraction > 0.8f)
-        }
-
-    @Test
-    fun `reboot and shipping mode are the two choices of one node`() =
-        runTest(UnconfinedTestDispatcher()) {
-            val (rebooting, rebootingTransport) = connected()
-            assertTrue(rebooting.canReboot)
-            assertTrue(rebooting.reboot())
-            assertTrue(
-                rebootingTransport.requestLog.toString(),
-                rebootingTransport.requestLog.contains("WRITE REBOOT = IntVal(value=0)"),
-            )
-
-            val (hibernating, hibernatingTransport) = connected()
-            assertTrue(hibernating.enterShippingMode())
-            assertTrue(
-                hibernatingTransport.requestLog.toString(),
-                hibernatingTransport.requestLog.contains("WRITE REBOOT = IntVal(value=1)"),
-            )
-        }
-
-    /**
-     * The meter acts on the byte before it could acknowledge it, so waiting for the echo would
-     * always burn the full 2 s timeout and log a "meter did not answer" for a command that
-     * worked. Virtual time is what makes that observable: an awaited write would show up here
-     * as the clock jumping two seconds.
-     */
-    @Test
-    fun `a reboot does not wait for an acknowledgement that never comes`() =
-        runTest(UnconfinedTestDispatcher()) {
-            val (meter, _) = connected()
-
-            val before = currentTime
-            meter.reboot()
-            val elapsed = currentTime - before
-
-            assertTrue(
-                "reboot waited ${elapsed}ms; it must not await an echo",
-                elapsed < MeterLink.DEFAULT_TIMEOUT.inWholeMilliseconds,
-            )
-        }
-
-    /** Once told to go, the meter stops answering — which is how the app learns it has gone. */
-    @Test
-    fun `the meter falls silent after a power command`() = runTest(UnconfinedTestDispatcher()) {
-        val (meter, transport) = connected()
-        meter.setStreaming(true)
-        assertTrue(transport.snapshot("CH2:VALUE") != null)
-
-        meter.enterShippingMode()
-        assertTrue(transport.poweredOff)
-
-        transport.requestLog.clear()
-        assertNull("a hibernating meter answers nothing", meter.link.read("PCB_VERSION"))
-    }
-
-    /** Firmware without the node must not be offered the command at all. */
-    @Test
-    fun `an older firmware without a REBOOT node reports it cannot`() =
-        runTest(UnconfinedTestDispatcher()) {
-            val root = SimulatedTree.root()
-            val pruned = ConfigNode(
-                root.type,
-                root.name,
-                root.children.filterNot { it.name == Mooshimeter.REBOOT },
-            )
-            val transport = FakeMeterTransport(backgroundScope, root = pruned, replyDelayMillis = 0)
-            val link = MeterLink(transport, backgroundScope, cache = InMemoryTreeCache())
-            link.start()
-            val meter = Mooshimeter(link, backgroundScope)
-            assertTrue(meter.initialize() is TreeAttachResult.Success)
-
-            assertEquals(false, meter.canReboot)
-            assertEquals(false, meter.reboot())
-            assertTrue(transport.requestLog.none { it.startsWith("WRITE REBOOT") })
-        }
-
-    /**
-     * The value is an index into the chooser's children, so which number hibernates the meter is
-     * firmware's to decide, not a constant. Against a tree that lists SHIPMODE first, the Java's
-     * hardcoded 1 would reboot a meter the user asked to hibernate — so resolve by name.
-     */
-    @Test
-    fun `shipping mode follows the child name, not the Java's index`() =
-        runTest(UnconfinedTestDispatcher()) {
-            val root = SimulatedTree.root()
-            val reversed = ConfigNode(
-                root.type,
-                root.name,
-                root.children.map {
-                    if (it.name != Mooshimeter.REBOOT) it
-                    else ConfigNode(it.type, it.name, it.children.reversed())
-                },
-            )
-            val transport = FakeMeterTransport(backgroundScope, root = reversed, replyDelayMillis = 0)
-            val link = MeterLink(transport, backgroundScope, cache = InMemoryTreeCache())
-            link.start()
-            val meter = Mooshimeter(link, backgroundScope)
-            assertTrue(meter.initialize() is TreeAttachResult.Success)
-
-            assertTrue(meter.enterShippingMode())
-            assertTrue(
-                transport.requestLog.toString(),
-                transport.requestLog.contains("WRITE REBOOT = IntVal(value=0)"),
-            )
         }
 }

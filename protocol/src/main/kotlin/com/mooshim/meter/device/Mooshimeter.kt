@@ -307,70 +307,6 @@ class Mooshimeter(
     /** Logging status text, from the table at MooshimeterDevice.java:781-788. */
     fun loggingStatusMessage(status: Int): String = LOG_STATUS.getOrElse(status) { "UNKNOWN" }
 
-    // ---- Power ----
-
-    /**
-     * Whether this firmware carries the REBOOT node at all.
-     *
-     * Read from the tree rather than assumed. Every other capability in this class degrades to
-     * a missing menu entry on firmware that lacks it, and these two are commands with
-     * consequences — offering a button that silently does nothing would be worse here than
-     * anywhere else in the app.
-     */
-    val canReboot: Boolean get() = link.tree.node(REBOOT) != null
-
-    /**
-     * Restarts the meter. The link drops immediately and the meter comes back advertising a few
-     * seconds later. `MooshimeterDevice.reboot` (legacy-app MooshimeterDevice.java:571-573).
-     */
-    suspend fun reboot(): Boolean = writeReboot(rebootChoice(REBOOT_NORMAL_NAMES, REBOOT_NORMAL))
-
-    /**
-     * Hibernates the meter and switches its radio off, so it stops advertising and cannot be
-     * scanned for at all. Bridging the C and Ω inputs for ten seconds wakes it
-     * (legacy-app PreferencesActivity.java:169-183).
-     *
-     * This is what to do before storing or posting a meter: the radio is what flattens the
-     * cells while it sits in a drawer.
-     */
-    suspend fun enterShippingMode(): Boolean =
-        writeReboot(rebootChoice(REBOOT_SHIPPING_NAMES, REBOOT_SHIPPING))
-
-    /**
-     * A CHOOSER's value is the *index* of the chosen child, so which number means "shipping
-     * mode" is a property of the firmware, not a constant. The 2016 Java hardcoded 0 and 1
-     * (MooshimeterDevice.java:571-577) and never recorded what it was choosing between; on the
-     * 2018 firmware here the children are `NORMAL` and `SHIPMODE`, a name that appears nowhere
-     * in the Java. So resolve the index by name, and fall back to the Java's constant only when
-     * no name matches — that leaves unknown firmware no worse off than the legacy app was.
-     */
-    private fun rebootChoice(names: List<String>, fallback: Int): Int {
-        val node = link.tree.node(REBOOT) ?: return fallback
-        names.forEach { name -> node.child(name)?.let { return it.indexInParent } }
-        MeterLog.current.w(
-            "Mooshimeter",
-            "$REBOOT has no child named ${names.joinToString("/")} — falling back to index " +
-                "$fallback. Its children are: ${node.children.joinToString { it.name }}",
-        )
-        return fallback
-    }
-
-    /**
-     * The write is not awaited. A reboot tears the link down as the meter acts on the byte, so
-     * awaiting the echo would spend the full 2 s timeout and log "the meter did not answer" for
-     * a command that worked — and delay tearing the link down by two seconds with the meter
-     * already gone. (A meter that *doesn't* act, as when shipping mode fails, does echo the
-     * write back; the echo is simply not worth waiting for either way.)
-     */
-    private suspend fun writeReboot(choice: Int): Boolean {
-        if (!canReboot) {
-            MeterLog.current.e("Mooshimeter", "This firmware has no $REBOOT node")
-            return false
-        }
-        link.write(REBOOT, NodeValue.IntVal(choice), awaitEcho = false)
-        return true
-    }
-
     // ---- Autorange ----
 
     private suspend fun maybeAutorange() {
@@ -590,18 +526,6 @@ class Mooshimeter(
 
         /** The node the heartbeat reads. Harmless, cheap, and always present. */
         const val PCB_VERSION = "PCB_VERSION"
-
-        /**
-         * The reboot chooser. The Java sent the command strings "REBOOT 0" and "REBOOT 1"
-         * (MooshimeterDevice.java:571-577); these indices are only the fallback now, see
-         * [rebootChoice]. `SHIPMODE` is what 2018 firmware calls the second choice — the
-         * `SHIPPING` spelling is the Java's assumption, kept in case older firmware uses it.
-         */
-        const val REBOOT = "REBOOT"
-        private const val REBOOT_NORMAL = 0
-        private const val REBOOT_SHIPPING = 1
-        private val REBOOT_NORMAL_NAMES = listOf("NORMAL")
-        private val REBOOT_SHIPPING_NAMES = listOf("SHIPMODE", "SHIPPING")
 
         /**
          * Half the meter's 20 s patience, so one lost packet does not cost the link.

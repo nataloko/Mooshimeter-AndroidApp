@@ -183,26 +183,33 @@ Each has a test that fails loudly and a comment explaining why.
   string; it only round-trips if both ends agree it is signed.
 - A partially-arrived value must be **left in the buffer**, not discarded — that is how
   multi-packet strings and blobs reassemble.
-- **A `REBOOT` write is not awaited.** A meter that acts on the byte is gone before it could
-  answer, so `Mooshimeter.writeReboot` passes `awaitEcho = false`: await it and every reboot
-  costs the full 2 s timeout and logs "the meter did not answer" for a command that worked. Do
-  not read that as "the write is never acknowledged" — a 2018 meter echoed `REBOOT 0` straight
-  back and carried on streaming, which is how we know it had not rebooted.
 - **A CHOOSER's value is an index into its children, and the names are firmware's to choose.**
-  `REBOOT` is `NORMAL`(0)/`SHIPMODE`(1) on 2018 firmware; the Java hardcoded `REBOOT 1` for
-  shipping mode and never recorded a name. `Mooshimeter.rebootChoice` resolves the index by name.
-- **2018 firmware ignores `REBOOT` entirely — neither choice does anything.** Confirmed on a
-  real meter (PCB 8, 2018-03-28, tree CRC `e9b18bb4`) on 2026-08-14: writing 0 or 1 is accepted,
-  stored, echoed, and *notified back* — the tree then reads `REBOOT = IntVal(value=1)` — and the
-  meter keeps streaming. It does not restart, does not hibernate, and does not act on the value
-  when the link drops or after five minutes disconnected; it still advertises. The vendor's own
-  Play Store app fails identically, so this is firmware, not us. **Do not "fix" shipping mode by
-  changing what the app writes — the write is already correct.** The app's own index resolution
-  is right too; the open question is only whether the UI should keep claiming success.
+  `REBOOT` is `NORMAL`(0)/`SHIPMODE`(1) on 2018 firmware. The Java hardcoded `REBOOT 1` for
+  shipping mode and never recorded a name, so the index looked like the suspect — it was not.
 
 One conclusion in the original plan was simply wrong, and hardware is why: it argued from two
 disagreeing LINK resolvers that no real tree contains a LINK. Treat plan claims about firmware
 as hypotheses until a meter confirms them.
+
+### Reboot and shipping mode are deliberately absent
+
+The app offers neither, and this is settled — **do not re-add them.** Established on a real meter
+(PCB 8, firmware 2018-03-28, tree CRC `e9b18bb4`) on 2026-08-14:
+
+- The write is correct. `dexdump` of the shipping v1.0.55 shows `enterShippingMode()` is exactly
+  `tree.command("REBOOT 1")`, byte for byte what this app sent, and `SHIPMODE` really is child 1.
+- The meter accepts it, echoes the new value back, and then **goes quiet on the link** — a
+  console counter frozen at 157 notifications across 12 s proves it stops talking.
+- But it does **not** reboot and does **not** hibernate. It keeps advertising, reconnects
+  immediately, and was still advertising after five minutes fully disconnected with `REBOOT`
+  latched at 1. The vendor's own Play Store app behaves identically.
+- So neither command can be made to work, **and neither can be verified from the phone**: link
+  silence is exactly what a hibernating meter and this firmware look like alike. The only
+  discriminator is whether it still advertises, which needs a scan after the disconnect.
+
+Offering a confirmation dialog, sending the byte, then announcing "Meter in shipping mode. Its
+radio is off" is worse than offering nothing: someone stores a meter believing its radio is off
+while it flattens its cells in a drawer. To store a Mooshimeter, take the batteries out.
 
 Deviations from the Java are allowed, but each one must be named in a comment, justified, and
 covered by a test. Three exist so far: unsigned U8/U16 decode, little-endian sample buffers at

@@ -72,9 +72,8 @@ class FakeMeterTransport(
     // ---- Transport ----
 
     override suspend fun write(packet: ByteArray) {
-        // A rebooting or hibernating meter answers nothing at all, so every read times out.
-        // That is exactly what the app sees from real hardware after a REBOOT write.
-        if (poweredOff) return
+        // Once quiet, the meter answers nothing at all and every read times out.
+        if (wentQuiet) return
         // The phone's packets are [seq][opcode][value...]. No reassembly is needed in this
         // direction: the protocol has no multi-packet write, since a payload over 19 bytes is
         // rejected outright. So each packet is a complete request.
@@ -102,9 +101,8 @@ class FakeMeterTransport(
         }
         requestLog += "WRITE ${node.path} = $decoded"
         applyWrite(node, decoded)
-        // A REBOOT write takes effect before the meter could answer it. There is nothing to
-        // respond with; the link simply goes quiet.
-        if (poweredOff) return
+        // The echo goes out even for REBOOT: a real 2018 meter answers the write with the new
+        // value and only then stops talking. Verified on hardware, see AGENTS.md.
         respond(node)
     }
 
@@ -133,27 +131,28 @@ class FakeMeterTransport(
             }
             "LOG:DELETE" -> logs.removeAll { it.index == value.asInt }
 
-            "REBOOT" -> powerDown(shipping = value.asInt == REBOOT_SHIPPING)
+            "REBOOT" -> goQuiet()
         }
     }
 
     // ---- Power ----
 
-    /** True once the phone has told the meter to restart or hibernate. */
-    var poweredOff: Boolean = false
+    /** True once a REBOOT write has made the meter stop talking on this link. */
+    var wentQuiet: Boolean = false
         private set
 
     /**
-     * Goes silent, which is the honest model of both commands: the meter stops answering and
-     * the link dies. It does not come back — the simulator's equivalent of a meter finishing
-     * its reboot is the app building a fresh transport on the next connect, which is what
-     * happens anyway, since the session is torn down along with the link.
+     * Stops answering, which is all a real meter does with REBOOT: it echoes the new value and
+     * then goes silent on the link. It notably does *not* restart or hibernate — the meter keeps
+     * advertising and reconnects immediately, which is why the app offers neither command.
+     *
+     * Nothing in the app writes REBOOT any more; this exists because the protocol console can.
      */
-    private fun powerDown(shipping: Boolean) {
-        poweredOff = true
+    private fun goQuiet() {
+        wentQuiet = true
         stopStreaming()
         stopDownload()
-        MeterLog.current.d(TAG, if (shipping) "Entering shipping mode" else "Rebooting")
+        MeterLog.current.d(TAG, "REBOOT written — going quiet on the link")
     }
 
     // ---- On-meter logs ----
@@ -388,9 +387,6 @@ class FakeMeterTransport(
         const val TRIGGER_OFF = 0
         const val TRIGGER_SINGLE = 1
         const val TRIGGER_CONTINUOUS = 2
-
-        /** REBOOT chooser indices; 0 is an ordinary restart. */
-        const val REBOOT_SHIPPING = 1
 
         /** LOG:STATUS indices, from the message table at MooshimeterDevice.java:781-788. */
         const val LOG_STATUS_OK = 0
